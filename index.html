@@ -326,15 +326,18 @@ table.data-table tbody tr.ok td { color: var(--text); }
   #recordsTable th:nth-child(3) { width: 29%; }
   #recordsTable th:nth-child(7) { width: 18%; }
   #taskTable { min-width: 0; width: 100%; table-layout: fixed; font-size: 12px; }
-  #taskTable th, #taskTable td { padding: 9px 5px; }
+  #taskTable th, #taskTable td { padding: 9px 4px; }
+  /* 手机端只保留：提交时间 / 模型 / 状态 / 详情 / 费用 */
   #taskTable th:nth-child(2), #taskTable td:nth-child(2),
-  #taskTable th:nth-child(7), #taskTable td:nth-child(7),
-  #taskTable th:nth-child(8), #taskTable td:nth-child(8) { display: none; }
-  #taskTable th:nth-child(1) { width: 30%; }
+  #taskTable th:nth-child(4), #taskTable td:nth-child(4),
+  #taskTable th:nth-child(6), #taskTable td:nth-child(6),
+  #taskTable th:nth-child(7), #taskTable td:nth-child(7) { display: none; }
+  #taskTable .task-reason { display: none; }
+  #taskTable th:nth-child(1) { width: 26%; }
   #taskTable th:nth-child(3) { width: 25%; }
-  #taskTable th:nth-child(4) { width: 10%; }
-  #taskTable th:nth-child(5) { width: 13%; }
-  #taskTable th:nth-child(6) { width: 22%; }
+  #taskTable th:nth-child(5) { width: 11%; }
+  #taskTable th:nth-child(8) { width: 18%; }
+  #taskTable th:nth-child(9) { width: 20%; }
   .filters { gap: 5px; }
   .chip { padding: 4px 10px; font-size: 12px; }
 }
@@ -1520,7 +1523,7 @@ table.data-table tbody tr.ok td { color: var(--text); }
       return `<tr data-idx="${i}" class="${cls}">
         <td>${fmtTime(t.submitTime || t.time, true)}</td>
         <td title="${escapeHtml(t.task)}">${escapeHtml(t.task)}</td>
-        <td>${escapeHtml(t.model)}</td>
+        <td title="${escapeHtml(t.model)}">${escapeHtml(t.model)}</td>
         <td class="num">${fmtDuration(t.duration)}</td>
         <td>${t.status}</td>
         <td class="num">${escapeHtml(t.progress || '100%')}</td>
