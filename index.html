@@ -239,7 +239,9 @@ table.data-table tbody tr.ok td { color: var(--text); }
   background: #f1f5f9; border: 1px solid transparent; color: #475569;
 }
 .chip.active { background: var(--accent); border-color: var(--accent); color: #fff; }
-.chip.ghost-chip { margin-left: auto; background: #fff; border-color: var(--border); color: var(--accent); }
+.chip.ghost-chip { background: #fff; border-color: var(--border); color: var(--accent); }
+.filter-actions { margin-left: auto; display: flex; align-items: center; gap: 6px; }
+.filter-actions .chip.ghost-chip { margin-left: 0; }
 #recordsSummary { width: 100%; margin-top: 2px; }
 .record-detail { color: var(--muted); font-size: 12px; min-height: 18px; }
 .pager { display: flex; justify-content: space-between; align-items: center; }
@@ -340,6 +342,8 @@ table.data-table tbody tr.ok td { color: var(--text); }
   #taskTable th:nth-child(9) { width: 20%; }
   .filters { gap: 5px; }
   .chip { padding: 4px 10px; font-size: 12px; }
+  .filter-actions { margin-left: 0; width: 100%; padding-top: 2px; }
+  .filter-actions .chip { flex: 1; text-align: center; }
 }
 
 @media (display-mode: standalone) {
@@ -566,8 +570,10 @@ table.data-table tbody tr.ok td { color: var(--text); }
       <button data-mode="ok" class="chip" type="button">成功</button>
       <button data-mode="fail" class="chip" type="button">失败</button>
       <button data-mode="refund" class="chip" type="button">退款</button>
-      <button id="btnTasks" class="chip ghost-chip" type="button">任务日志</button>
-      <button id="btnGeneral" class="chip ghost-chip" type="button">图片日志</button>
+      <span class="filter-actions">
+        <button id="btnTasks" class="chip ghost-chip" type="button">任务日志</button>
+        <button id="btnGeneral" class="chip ghost-chip" type="button">图片日志</button>
+      </span>
       <span id="recordsSummary" class="muted small"></span>
     </div>
     <div class="table-wrap grow">
