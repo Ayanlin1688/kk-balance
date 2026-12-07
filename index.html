@@ -1406,12 +1406,17 @@ table.data-table tbody tr.ok td { color: var(--text); }
   }
 
   // 站点 model_price 单位是 0.1 元：按条 70 => ¥7.00；按秒 1.2 => ¥0.12/秒
+  function isPerSecondRow(row, o) {
+    o = o || parseOther(row);
+    return o.billing_mode === 'per-second' || /按秒|per\s*second/i.test(String(row.model_name || ''));
+  }
+
   function inferPerSecondCount(row) {
     const o = parseOther(row);
     const price = Number(o.model_price);
     const quota = Math.abs(Number(row.quota || 0));
     const ratio = Number(o.group_ratio || 1) || 1;
-    if (!(price > 0) || !(quota > 0) || o.billing_mode !== 'per-second') return 0;
+    if (!(price > 0) || !(quota > 0) || !isPerSecondRow(row, o)) return 0;
     const normalYuan = quota / quotaPerUnit() * CFG.yuanPerUsd / ratio;
     const seconds = normalYuan / (price / 10);
     return seconds > 0 && Number.isFinite(seconds) ? Math.round(seconds) : 0;
@@ -1420,12 +1425,12 @@ table.data-table tbody tr.ok td { color: var(--text); }
   function normalPriceYuan(row, secondsOverride) {
     const o = parseOther(row);
     const price = Number(o.model_price);
-    const mode = o.billing_mode || '';
+    const perSecond = isPerSecondRow(row, o);
     let seconds = Number(secondsOverride ?? o.seconds ?? 0);
-    if (mode === 'per-second' && !(seconds > 0)) seconds = inferPerSecondCount(row);
+    if (perSecond && !(seconds > 0)) seconds = inferPerSecondCount(row);
     if (Number.isFinite(price) && price > 0) {
       const base = price / 10;
-      return mode === 'per-second' && seconds > 0 ? base * seconds : base;
+      return perSecond && seconds > 0 ? base * seconds : base;
     }
     return officialPriceYuan(row);
   }
@@ -1444,7 +1449,8 @@ table.data-table tbody tr.ok td { color: var(--text); }
       const o = parseOther(r);
       const info = videoTaskInfo(r);
       const kind = logKind(r);
-      const logSeconds = Number(o.seconds) || info.seconds || inferPerSecondCount(r);
+      const perSecond = isPerSecondRow(r, o);
+      const logSeconds = perSecond ? (Number(o.seconds) || info.seconds || inferPerSecondCount(r)) : 0;
       const e = map.get(tid) || {
         task: tid, model, time: Number(r.created_at || 0), seconds: null,
         hasOk: false, hasFail: false, hasRefund: false, charge: 0, refund: 0,
@@ -1456,7 +1462,8 @@ table.data-table tbody tr.ok td { color: var(--text); }
       };
       e.time = Math.min(e.time, Number(r.created_at || 0));
       if (logSeconds > 0) e.seconds = Math.max(e.seconds || 0, logSeconds);
-      if (o.billing_mode) e.billingMode = String(o.billing_mode);
+      if (perSecond) e.billingMode = 'per-second';
+      else if (o.billing_mode) e.billingMode = String(o.billing_mode);
       if (Number(o.model_price) > 0) e.modelPrice = Number(o.model_price);
       if (o.reason && !e.reason) e.reason = String(o.reason);
       if (kind === 'ok') {
