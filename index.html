@@ -1405,14 +1405,27 @@ table.data-table tbody tr.ok td { color: var(--text); }
     try { return JSON.parse(row.other || '{}') || {}; } catch (e) { return {}; }
   }
 
-  // 站点 model_price 单位是 0.1 元：按条 70 => ¥7.00；按秒 7.5 => ¥0.75/秒
+  // 站点 model_price 单位是 0.1 元：按条 70 => ¥7.00；按秒 1.2 => ¥0.12/秒
+  function inferPerSecondCount(row) {
+    const o = parseOther(row);
+    const price = Number(o.model_price);
+    const quota = Math.abs(Number(row.quota || 0));
+    const ratio = Number(o.group_ratio || 1) || 1;
+    if (!(price > 0) || !(quota > 0) || o.billing_mode !== 'per-second') return 0;
+    const normalYuan = quota / quotaPerUnit() * CFG.yuanPerUsd / ratio;
+    const seconds = normalYuan / (price / 10);
+    return seconds > 0 && Number.isFinite(seconds) ? Math.round(seconds) : 0;
+  }
+
   function normalPriceYuan(row, secondsOverride) {
     const o = parseOther(row);
     const price = Number(o.model_price);
-    const seconds = Number(secondsOverride ?? o.seconds ?? 0);
+    const mode = o.billing_mode || '';
+    let seconds = Number(secondsOverride ?? o.seconds ?? 0);
+    if (mode === 'per-second' && !(seconds > 0)) seconds = inferPerSecondCount(row);
     if (Number.isFinite(price) && price > 0) {
       const base = price / 10;
-      return o.billing_mode === 'per-second' && seconds > 0 ? base * seconds : base;
+      return mode === 'per-second' && seconds > 0 ? base * seconds : base;
     }
     return officialPriceYuan(row);
   }
@@ -1431,7 +1444,7 @@ table.data-table tbody tr.ok td { color: var(--text); }
       const o = parseOther(r);
       const info = videoTaskInfo(r);
       const kind = logKind(r);
-      const logSeconds = Number(o.seconds) || info.seconds || 0;
+      const logSeconds = Number(o.seconds) || info.seconds || inferPerSecondCount(r);
       const e = map.get(tid) || {
         task: tid, model, time: Number(r.created_at || 0), seconds: null,
         hasOk: false, hasFail: false, hasRefund: false, charge: 0, refund: 0,
