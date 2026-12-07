@@ -584,7 +584,6 @@ table.data-table tbody tr.ok td { color: var(--text); }
       <div class="modal-actions"><button class="ghost" data-close="taskDetail" type="button">关闭</button></div>
     </div>
     <dl id="taskDetailList" class="kv"></dl>
-    <div class="muted small">注：金额按站点正常价显示（未打 9 折）；失败/退款任务显示 ¥0.000，并标注正常价。</div>
   </div>
 </div>
 
@@ -1407,10 +1406,10 @@ table.data-table tbody tr.ok td { color: var(--text); }
   }
 
   // 站点 model_price 单位是 0.1 元：按条 70 => ¥7.00；按秒 7.5 => ¥0.75/秒
-  function normalPriceYuan(row) {
+  function normalPriceYuan(row, secondsOverride) {
     const o = parseOther(row);
     const price = Number(o.model_price);
-    const seconds = Number(o.seconds || 0);
+    const seconds = Number(secondsOverride ?? o.seconds ?? 0);
     if (Number.isFinite(price) && price > 0) {
       const base = price / 10;
       return o.billing_mode === 'per-second' && seconds > 0 ? base * seconds : base;
@@ -1432,6 +1431,7 @@ table.data-table tbody tr.ok td { color: var(--text); }
       const o = parseOther(r);
       const info = videoTaskInfo(r);
       const kind = logKind(r);
+      const logSeconds = Number(o.seconds) || info.seconds || 0;
       const e = map.get(tid) || {
         task: tid, model, time: Number(r.created_at || 0), seconds: null,
         hasOk: false, hasFail: false, hasRefund: false, charge: 0, refund: 0,
@@ -1439,24 +1439,25 @@ table.data-table tbody tr.ok td { color: var(--text); }
         summaryLoaded: false, summaryLoading: false, fullLoaded: false, fullLoading: false,
         duration: null, progress: '100%', startTime: null, finishTime: null,
         submitTime: null, platform: '', action: '', videoUrl: '', failReason: '',
+        billingMode: '', modelPrice: 0,
       };
       e.time = Math.min(e.time, Number(r.created_at || 0));
-      const sec = Number(o.seconds);
-      if (Number.isFinite(sec) && sec > 0) e.seconds = Math.max(e.seconds || 0, sec);
-      else if (info.seconds !== null) e.seconds = Math.max(e.seconds || 0, info.seconds);
+      if (logSeconds > 0) e.seconds = Math.max(e.seconds || 0, logSeconds);
+      if (o.billing_mode) e.billingMode = String(o.billing_mode);
+      if (Number(o.model_price) > 0) e.modelPrice = Number(o.model_price);
       if (o.reason && !e.reason) e.reason = String(o.reason);
       if (kind === 'ok') {
         e.hasOk = true;
         e.charge += officialPriceYuan(r);
-        e.normal = Math.max(e.normal, normalPriceYuan(r));
+        e.normal = Math.max(e.normal, normalPriceYuan(r, e.seconds || logSeconds));
       } else if (kind === 'fail') {
         e.hasFail = true;
         e.reason = e.reason || String(r.content || o.reason || '');
-        e.normal = Math.max(e.normal, normalPriceYuan(r));
+        e.normal = Math.max(e.normal, normalPriceYuan(r, e.seconds || logSeconds));
       } else if (kind === 'refund') {
         e.hasRefund = true;
         e.refund += officialPriceYuan(r);
-        e.normal = Math.max(e.normal, normalPriceYuan(r));
+        e.normal = Math.max(e.normal, normalPriceYuan(r, e.seconds || logSeconds));
         if (o.reason && !e.reason) e.reason = String(o.reason);
       }
       map.set(tid, e);
@@ -1540,7 +1541,12 @@ table.data-table tbody tr.ok td { color: var(--text); }
     if (d.fail_reason) t.failReason = String(d.fail_reason);
     const props = d.properties || {};
     const sec = Number(props.video_seconds || 0);
-    if (Number.isFinite(sec) && sec > 0) t.seconds = sec;
+    if (Number.isFinite(sec) && sec > 0) {
+      t.seconds = sec;
+      if (t.billingMode === 'per-second' && t.modelPrice > 0) {
+        t.normal = t.modelPrice / 10 * sec;
+      }
+    }
     const rawUrl = d.result_url || (d.data && (d.data.video_url || d.data.url)) || '';
     if (!t.videoUrl && rawUrl && /^https?:\/\//i.test(String(rawUrl))) t.videoUrl = String(rawUrl);
     t.fullLoaded = true;
