@@ -550,13 +550,13 @@ table.data-table tbody tr.ok td { color: var(--text); }
     <div class="table-wrap grow">
       <table class="data-table" id="taskTable">
         <thead><tr>
-          <th>提交时间</th><th>任务 ID</th><th>模型</th><th class="num">秒数</th>
-          <th>状态</th><th class="num">金额（¥）</th><th class="num">耗时</th><th class="num">进度</th>
+          <th>提交时间</th><th>任务 ID</th><th>模型</th><th class="num">耗时</th>
+          <th>状态</th><th class="num">进度</th><th>制品</th><th>详情</th><th class="num">费用（¥）</th>
         </tr></thead>
         <tbody></tbody>
       </table>
     </div>
-    <div class="muted small note">耗时、起始/完成时间来自站点任务接口，需登录态；密钥查询暂无。点击任务查看详情。</div>
+    <div class="muted small note">仅显示当前 API 密钥的视频任务；耗时、起始/完成时间、失败原因来自站点任务接口。点击「查看详情」查看完整信息。</div>
   </div>
 </div>
 
@@ -566,12 +566,12 @@ table.data-table tbody tr.ok td { color: var(--text); }
     <div class="modal-head">
       <div>
         <h3>任务详情</h3>
-        <div class="muted small">查看此任务的记录信息</div>
+        <div id="taskDetailSub" class="muted small">仅当前密钥 · 数据来自中转站任务接口</div>
       </div>
       <div class="modal-actions"><button class="ghost" data-close="taskDetail" type="button">关闭</button></div>
     </div>
     <dl id="taskDetailList" class="kv"></dl>
-    <div class="muted small">注：起始/完成时间、耗时、精确进度需站点登录接口，密钥查询暂无。</div>
+    <div class="muted small">注：金额按站点正常价显示（未打 9 折）；失败/退款任务显示 ¥0.000，并标注正常价。</div>
   </div>
 </div>
 
@@ -673,7 +673,7 @@ table.data-table tbody tr.ok td { color: var(--text); }
     refreshMs: 5 * 60 * 1000,
     alert: { spendRatio: 0.30, hoursLeft: 2, lowYuan: 2, minHourly: 0.1, cooldownMin: 30 },
   };
-  const VIDEO_HINTS = ['video', 'muse', 'minimax', 'wan-3', 'seedance'];
+  const VIDEO_HINTS = ['video', 'muse', 'minimax', 'wan-3', 'seedance', 'magi'];
   const VIDEO_CALL_PRICES = {
     'video-v2': 4.50,
     'video-v2-480p': 3.50,
@@ -1265,6 +1265,7 @@ table.data-table tbody tr.ok td { color: var(--text); }
     state.logRows = [];
     state.logAll = [];
     state.logMatchedRefunds = new Set();
+    state.taskDetails = new Map();
     const name = (state.views.get(key) || {}).name || maskKey(key);
     $('#recordsSub').textContent = `${name} · ${maskKey(key)} · 近 ${CFG.logHours} 小时`;
     $('#recordsSummary').textContent = '正在加载…';
@@ -1382,81 +1383,284 @@ table.data-table tbody tr.ok td { color: var(--text); }
   }
 
   /* ---------------- 任务日志 ---------------- */
+  const ACTION_LABELS = {
+    image_to_video: '图生视频',
+    text_to_video: '文生视频',
+    video_to_video: '视频生视频',
+  };
+
+  function parseOther(row) {
+    try { return JSON.parse(row.other || '{}') || {}; } catch (e) { return {}; }
+  }
+
+  // 站点 model_price 单位是 0.1 元：按条 70 => ¥7.00；按秒 7.5 => ¥0.75/秒
+  function normalPriceYuan(row) {
+    const o = parseOther(row);
+    const price = Number(o.model_price);
+    const seconds = Number(o.seconds || 0);
+    if (Number.isFinite(price) && price > 0) {
+      const base = price / 10;
+      return o.billing_mode === 'per-second' && seconds > 0 ? base * seconds : base;
+    }
+    return officialPriceYuan(row);
+  }
+
+  function fmtDuration(seconds) {
+    if (seconds === null || seconds === undefined || Number.isNaN(Number(seconds))) return '-';
+    return `${Math.round(Number(seconds))}s`;
+  }
+
   function buildTasks(rows) {
     const map = new Map();
     rows.forEach(r => {
       const tid = taskIdOf(r);
       const model = r.model_name || '';
       if (!tid || !isVideoModel(model)) return;
+      const o = parseOther(r);
+      const info = videoTaskInfo(r);
+      const kind = logKind(r);
       const e = map.get(tid) || {
         task: tid, model, time: Number(r.created_at || 0), seconds: null,
-        hasOk: false, hasFail: false, hasRefund: false, charge: 0, refund: 0, reason: '',
+        hasOk: false, hasFail: false, hasRefund: false, charge: 0, refund: 0,
+        reason: '', normal: 0, detail: null, detailError: '',
+        summaryLoaded: false, summaryLoading: false, fullLoaded: false, fullLoading: false,
+        duration: null, progress: '100%', startTime: null, finishTime: null,
+        submitTime: null, platform: '', action: '', videoUrl: '', failReason: '',
       };
       e.time = Math.min(e.time, Number(r.created_at || 0));
-      const info = videoTaskInfo(r);
-      if (info.seconds !== null && (e.seconds === null || info.seconds > e.seconds)) e.seconds = info.seconds;
-      const kind = logKind(r);
-      if (kind === 'ok') { e.hasOk = true; e.charge += officialPriceYuan(r); }
-      else if (kind === 'fail') { e.hasFail = true; e.reason = String(r.content || ''); }
-      else if (kind === 'refund') { e.hasRefund = true; e.refund += officialPriceYuan(r); }
+      const sec = Number(o.seconds);
+      if (Number.isFinite(sec) && sec > 0) e.seconds = Math.max(e.seconds || 0, sec);
+      else if (info.seconds !== null) e.seconds = Math.max(e.seconds || 0, info.seconds);
+      if (o.reason && !e.reason) e.reason = String(o.reason);
+      if (kind === 'ok') {
+        e.hasOk = true;
+        e.charge += officialPriceYuan(r);
+        e.normal = Math.max(e.normal, normalPriceYuan(r));
+      } else if (kind === 'fail') {
+        e.hasFail = true;
+        e.reason = e.reason || String(r.content || o.reason || '');
+        e.normal = Math.max(e.normal, normalPriceYuan(r));
+      } else if (kind === 'refund') {
+        e.hasRefund = true;
+        e.refund += officialPriceYuan(r);
+        e.normal = Math.max(e.normal, normalPriceYuan(r));
+        if (o.reason && !e.reason) e.reason = String(o.reason);
+      }
       map.set(tid, e);
     });
     return Array.from(map.values()).map(e => {
-      if (e.hasFail) { e.status = '失败'; e.amount = 0; }
-      else if (e.hasRefund) { e.status = '退款'; e.amount = e.refund; }
-      else { e.status = '成功'; e.amount = e.charge; }
+      if (e.hasFail || (e.hasRefund && e.reason)) { e.status = '失败'; }
+      else if (e.hasRefund) { e.status = '退款'; }
+      else { e.status = '成功'; }
+      if (!e.normal) e.normal = e.charge || e.refund;
+      e.amount = e.status === '成功' ? e.normal : 0;
+      e.submitTime = e.time;
       return e;
     }).sort((a, b) => b.time - a.time);
   }
 
-  function openTasks() {
-    state.tasks = buildTasks(state.logAll);
-    const tbody = $('#taskTable tbody');
-    tbody.innerHTML = state.tasks.map((t, i) => {
-      const cls = t.status === '失败' ? 'fail' : t.status === '退款' ? 'refund' : 'ok';
-      const amount = t.status === '失败' ? '-'
-        : t.status === '退款' ? `−¥${fmtMoney(Math.abs(t.amount))}` : fmtMoney(t.amount);
-      const seconds = t.seconds !== null ? `${t.seconds}s` : '-';
-      return `<tr data-idx="${i}" class="${cls}">
-        <td>${fmtTime(t.time, true)}</td>
-        <td title="${escapeHtml(t.task)}">${escapeHtml(t.task)}</td>
-        <td>${escapeHtml(t.model)}</td>
-        <td class="num">${seconds}</td>
-        <td>${t.status}</td>
-        <td class="num">${amount}</td>
-        <td class="num">-</td>
-        <td class="num">100%</td></tr>`;
-    }).join('');
-    $$('#taskTable tbody tr').forEach(tr => {
-      tr.addEventListener('click', () => {
-        $$('#taskTable tbody tr').forEach(x => x.classList.remove('selected'));
-        tr.classList.add('selected');
-        showTaskDetail(Number(tr.dataset.idx));
-      });
-    });
-    $('#taskSub').textContent = `${state.logKey ? maskKey(state.logKey) : ''} · 仅视频模型 · ${state.tasks.length} 个任务`;
-    show($('#taskModal'));
+  function taskStatusClass(status) {
+    return status === '失败' ? 'fail' : status === '退款' ? 'refund' : 'ok';
   }
 
-  function showTaskDetail(idx) {
+  function taskVideoLink(t) {
+    if (!t.videoUrl) return '-';
+    const url = String(t.videoUrl);
+    if (!/^https?:\/\//i.test(url) && !url.startsWith('/')) return '-';
+    return `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">预览视频</a>`;
+  }
+
+  function updateTaskSub(done, total) {
+    const key = state.logKey ? maskKey(state.logKey) : '';
+    let text = `${key} · 仅当前密钥 · 视频任务 ${state.tasks.length} 个`;
+    if (total && done < total) text += ` · 同步详情 ${done}/${total}`;
+    $('#taskSub').textContent = text;
+  }
+
+  function renderTaskTable() {
+    const tbody = $('#taskTable tbody');
+    tbody.innerHTML = state.tasks.map((t, i) => {
+      const cls = taskStatusClass(t.status);
+      const amount = t.status === '成功' ? `¥${fmtMoney(t.normal)}`
+        : t.status === '进行中' ? '-' : '¥0.000';
+      return `<tr data-idx="${i}" class="${cls}">
+        <td>${fmtTime(t.submitTime || t.time, true)}</td>
+        <td title="${escapeHtml(t.task)}">${escapeHtml(t.task)}</td>
+        <td>${escapeHtml(t.model)}</td>
+        <td class="num">${fmtDuration(t.duration)}</td>
+        <td>${t.status}</td>
+        <td class="num">${escapeHtml(t.progress || '100%')}</td>
+        <td class="num">${taskVideoLink(t)}</td>
+        <td><a href="#" class="task-detail-link" data-idx="${i}">查看详情</a></td>
+        <td class="num">${amount}</td></tr>`;
+    }).join('');
+  }
+
+  function applyTaskSummary(t, d) {
+    if (!d) return;
+    const status = String(d.status || '').toUpperCase();
+    if (status === 'FAILURE') t.status = '失败';
+    else if (status === 'SUCCESS') t.status = '成功';
+    else if (['IN_PROGRESS', 'PENDING', 'PROCESSING', 'QUEUED', 'SUBMITTED'].includes(status)) t.status = '进行中';
+    if (d.progress !== undefined && d.progress !== null) t.progress = String(d.progress);
+    if (d.platform !== undefined && d.platform !== null) t.platform = String(d.platform);
+    t.submitTime = Number(d.created_at || t.submitTime || t.time) || t.time;
+    t.finishTime = Number(d.finished_at || t.finishTime || 0) || null;
+    if (t.finishTime && t.submitTime) t.duration = Math.max(0, t.finishTime - t.submitTime);
+    t.failReason = String(d.fail_reason || t.failReason || t.reason || '');
+    if (t.status === '成功' && !t.videoUrl) {
+      t.videoUrl = (state.site || '') + '/video-cache/' + encodeURIComponent(t.task) + '.mp4';
+    }
+    t.summaryLoaded = true;
+  }
+
+  function applyTaskFull(t, d) {
+    if (!d) return;
+    if (d.model_name) t.model = String(d.model_name);
+    if (d.action) t.action = String(d.action);
+    if (d.platform !== undefined && d.platform !== null) t.platform = String(d.platform);
+    if (d.submit_time) t.submitTime = Number(d.submit_time) || t.submitTime;
+    t.startTime = Number(d.start_time || 0) || t.startTime || null;
+    t.finishTime = Number(d.finish_time || d.finished_at || 0) || t.finishTime || null;
+    if (t.finishTime && t.submitTime) t.duration = Math.max(0, t.finishTime - t.submitTime);
+    if (d.fail_reason) t.failReason = String(d.fail_reason);
+    const props = d.properties || {};
+    const sec = Number(props.video_seconds || 0);
+    if (Number.isFinite(sec) && sec > 0) t.seconds = sec;
+    const rawUrl = d.result_url || (d.data && (d.data.video_url || d.data.url)) || '';
+    if (!t.videoUrl && rawUrl && /^https?:\/\//i.test(String(rawUrl))) t.videoUrl = String(rawUrl);
+    t.fullLoaded = true;
+  }
+
+  async function fetchTaskSummary(taskId) {
+    if (!state.logKey || !taskId) return null;
+    return apiGet('/v1/tasks/' + encodeURIComponent(taskId), state.logKey, 20000);
+  }
+
+  async function fetchTaskFull(taskId) {
+    if (!state.logKey || !taskId) return null;
+    const payload = await apiGet('/v1/video/generations/' + encodeURIComponent(taskId), state.logKey, 60000);
+    if (payload && payload.data) return payload.data;
+    if (payload && payload.task_id) return payload;
+    return null;
+  }
+
+  async function hydrateTaskDetails() {
+    const pending = state.tasks.filter(t => !t.summaryLoaded && !t.summaryLoading);
+    const total = pending.length;
+    if (!total) { updateTaskSub(0, 0); return; }
+    let cursor = 0;
+    let done = 0;
+    const worker = async () => {
+      while (cursor < pending.length) {
+        const t = pending[cursor++];
+        t.summaryLoading = true;
+        try {
+          const d = await fetchTaskSummary(t.task);
+          applyTaskSummary(t, d);
+        } catch (e) {
+          t.detailError = e.message || '详情加载失败';
+        }
+        t.summaryLoading = false;
+        done++;
+        if (done % 3 === 0 || done === total) {
+          renderTaskTable();
+          updateTaskSub(done, total);
+          const openIdx = Number($('#taskDetailModal').dataset.idx);
+          if (!$('#taskDetailModal').classList.contains('hidden') && Number.isInteger(openIdx)) {
+            showTaskDetail(openIdx, true);
+          }
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: 8 }, worker));
+    renderTaskTable();
+    updateTaskSub(total, total);
+  }
+
+  function openTasks() {
+    state.tasks = buildTasks(state.logAll);
+    renderTaskTable();
+    updateTaskSub(0, 0);
+    show($('#taskModal'));
+    hydrateTaskDetails();
+  }
+
+  function taskAmountText(t) {
+    if (t.status === '成功') return `¥${fmtMoney(t.normal)}`;
+    if (t.status === '进行中') return '—';
+    if (t.normal > 0) return `¥0.000（已退款，正常价 ¥${fmtMoney(t.normal)}）`;
+    return '¥0.000';
+  }
+
+  function taskDetailRows(t) {
+    const action = ACTION_LABELS[t.action] || (t.action ? t.action : '未知');
+    const start = t.startTime ? fmtTime(t.startTime, true) : (t.fullLoading ? '加载中…' : '-');
+    const finish = t.finishTime ? fmtTime(t.finishTime, true) : (t.summaryLoading || !t.summaryLoaded ? '加载中…' : '-');
+    const duration = t.duration !== null ? fmtDuration(t.duration) : (t.summaryLoading || !t.summaryLoaded ? '加载中…' : '-');
+    const video = t.videoUrl
+      ? `<a href="${escapeHtml(t.videoUrl)}" target="_blank" rel="noopener noreferrer">点击预览视频</a>`
+      : (t.fullLoading ? '加载中…' : '-');
+    return [
+      ['任务 ID', escapeHtml(t.task)],
+      ['状态', escapeHtml(t.status)],
+      ['平台', escapeHtml(t.platform || '-')],
+      ['操作', escapeHtml(action)],
+      ['进度', escapeHtml(t.progress || '100%')],
+      ['提交时间', escapeHtml(fmtTime(t.submitTime || t.time, true))],
+      ['起始时间', escapeHtml(start)],
+      ['完成时间', escapeHtml(finish)],
+      ['模型', escapeHtml(t.model)],
+      ['耗时', escapeHtml(duration)],
+      ['秒数', t.seconds !== null ? `${t.seconds}s` : '-'],
+      ['金额', escapeHtml(taskAmountText(t))],
+      ['失败原因', escapeHtml(t.failReason || (t.status === '成功' ? '—' : '-'))],
+      ['制品', video],
+    ];
+  }
+
+  function ensureTaskFull(t, idx) {
+    if (t.fullLoaded || t.fullLoading) return;
+    t.fullLoading = true;
+    fetchTaskFull(t.task).then(d => {
+      if (d) applyTaskFull(t, d);
+      t.fullLoading = false;
+      const modal = $('#taskDetailModal');
+      if (Number(modal.dataset.idx) === idx) showTaskDetail(idx, true);
+      renderTaskTable();
+    }).catch(e => {
+      t.fullLoading = false;
+      t.detailError = e.message || '详情加载失败';
+      const modal = $('#taskDetailModal');
+      if (Number(modal.dataset.idx) === idx) showTaskDetail(idx, true);
+    });
+  }
+
+  function showTaskDetail(idx, refresh = false) {
     const t = state.tasks[idx];
     if (!t) return;
-    const rows = [
-      ['任务 ID', t.task],
-      ['状态', t.status],
-      ['模型', t.model],
-      ['提交时间', fmtTime(t.time, true)],
-      ['起始时间', '-'],
-      ['完成时间', '-'],
-      ['进度', '100%'],
-      ['耗时', '-'],
-      ['秒数', t.seconds !== null ? `${t.seconds}s` : '-'],
-      ['金额', t.status === '失败' ? '-' : t.status === '退款' ? `−¥${fmtMoney(Math.abs(t.amount))}` : `¥${fmtMoney(t.amount)}`],
-      ['失败原因', t.reason || (t.status === '成功' ? '—' : '-')],
-    ];
+    const modal = $('#taskDetailModal');
+    modal.dataset.idx = String(idx);
+    const rows = taskDetailRows(t);
     $('#taskDetailList').innerHTML = rows.map(([k, v]) =>
-      `<dt>${escapeHtml(k)}</dt><dd>${escapeHtml(String(v))}</dd>`).join('');
-    show($('#taskDetailModal'));
+      `<dt>${escapeHtml(k)}</dt><dd>${v}</dd>`).join('');
+    $('#taskDetailSub').textContent = `${state.logKey ? maskKey(state.logKey) : ''} · 仅当前密钥`;
+    if (!refresh) show(modal);
+
+    if (!t.summaryLoaded && !t.summaryLoading) {
+      t.summaryLoading = true;
+      fetchTaskSummary(t.task).then(d => {
+        if (d) applyTaskSummary(t, d);
+        t.summaryLoading = false;
+        if (Number(modal.dataset.idx) === idx) showTaskDetail(idx, true);
+        renderTaskTable();
+      }).catch(e => {
+        t.summaryLoading = false;
+        t.detailError = e.message || '详情加载失败';
+        if (Number(modal.dataset.idx) === idx) showTaskDetail(idx, true);
+      });
+    }
+    ensureTaskFull(t, idx);
   }
 
   /* ---------------- 导出 / 复制 ---------------- */
@@ -1621,6 +1825,20 @@ table.data-table tbody tr.ok td { color: var(--text); }
       state.logMode = chip.dataset.mode;
       state.logPage = 0;
       renderRecords();
+    });
+    $('#taskTable').addEventListener('click', e => {
+      const video = e.target.closest('a[target="_blank"]');
+      if (video) return;
+      const detail = e.target.closest('.task-detail-link');
+      const tr = e.target.closest('tr[data-idx]');
+      if (!tr && !detail) return;
+      const idx = Number((detail || tr).dataset.idx);
+      if (detail) e.preventDefault();
+      if (!Number.isInteger(idx)) return;
+      $$('#taskTable tbody tr').forEach(x => x.classList.remove('selected'));
+      const row = $(`#taskTable tbody tr[data-idx="${idx}"]`);
+      if (row) row.classList.add('selected');
+      showTaskDetail(idx);
     });
     $('#resultTable').addEventListener('click', e => {
       const tr = e.target.closest('tr[data-key]');
