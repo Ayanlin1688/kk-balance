@@ -154,6 +154,23 @@ textarea#keys:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(37
 
 .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
 .table-wrap.grow { flex: 1 1 auto; min-height: 140px; overflow: auto; }
+#taskTable {
+  table-layout: fixed;
+  width: 100%;
+  min-width: 0;
+}
+#taskTable th:nth-child(1) { width: 12%; }
+#taskTable th:nth-child(2) { width: 18%; }
+#taskTable th:nth-child(3) { width: 12%; }
+#taskTable th:nth-child(4) { width: 6%; }
+#taskTable th:nth-child(5) { width: 8%; }
+#taskTable th:nth-child(6) { width: 7%; }
+#taskTable th:nth-child(7) { width: 9%; }
+#taskTable th:nth-child(8) { width: 14%; }
+#taskTable th:nth-child(9) { width: 14%; }
+#taskTable td { overflow: hidden; text-overflow: ellipsis; }
+#taskTable .task-reason { max-width: 100%; }
+
 table.data-table {
   width: 100%; border-collapse: collapse;
   min-width: 620px; font-size: 13px;
@@ -240,7 +257,11 @@ table.data-table tbody tr.ok td { color: var(--text); }
 }
 .chip.active { background: var(--accent); border-color: var(--accent); color: #fff; }
 .chip.ghost-chip { background: #fff; border-color: var(--border); color: var(--accent); }
-.filter-actions { margin-left: auto; display: flex; align-items: center; gap: 6px; }
+.filter-actions {
+  margin-left: auto; display: flex; align-items: center; gap: 6px;
+  padding-left: 10px; border-left: 1px solid var(--border);
+  white-space: nowrap;
+}
 .filter-actions .chip.ghost-chip { margin-left: 0; }
 #recordsSummary { width: 100%; margin-top: 2px; }
 .record-detail { color: var(--muted); font-size: 12px; min-height: 18px; }
@@ -342,7 +363,10 @@ table.data-table tbody tr.ok td { color: var(--text); }
   #taskTable th:nth-child(9) { width: 20%; }
   .filters { gap: 5px; }
   .chip { padding: 4px 10px; font-size: 12px; }
-  .filter-actions { margin-left: 0; width: 100%; padding-top: 2px; }
+  .filter-actions {
+    margin-left: 0; width: 100%; padding: 2px 0 0; border-left: 0;
+    display: flex; gap: 6px;
+  }
   .filter-actions .chip { flex: 1; text-align: center; }
 }
 
@@ -571,7 +595,7 @@ table.data-table tbody tr.ok td { color: var(--text); }
       <button data-mode="fail" class="chip" type="button">失败</button>
       <button data-mode="refund" class="chip" type="button">退款</button>
       <span class="filter-actions">
-        <button id="btnTasks" class="chip ghost-chip" type="button">任务日志</button>
+        <button id="btnTasks" class="chip ghost-chip" type="button">视频日志</button>
         <button id="btnGeneral" class="chip ghost-chip" type="button">图片日志</button>
       </span>
       <span id="recordsSummary" class="muted small"></span>
@@ -602,7 +626,7 @@ table.data-table tbody tr.ok td { color: var(--text); }
   <div class="modal-panel wide">
     <div class="modal-head">
       <div>
-        <h3>任务日志</h3>
+        <h3>视频日志</h3>
         <div id="taskSub" class="muted small"></div>
       </div>
       <div class="modal-actions"><button class="ghost" data-close="tasks" type="button">关闭</button></div>
@@ -735,7 +759,7 @@ table.data-table tbody tr.ok td { color: var(--text); }
     <div class="help-body">
       <p><b>1. 填密钥</b>：粘贴 API 密钥（每行一个），点「开始查询」。密钥只在本机使用。</p>
       <p><b>2. 使用记录</b>：选中密钥后点「使用记录」，看近 24 小时的成功/失败/退款记录，费用按官方价格表、1:10 换算人民币。</p>
-      <p><b>3. 任务日志</b>：使用记录里点「任务日志」，只看视频模型任务；耗时/进度需站点登录接口。</p>
+      <p><b>3. 视频日志</b>：使用记录里点「视频日志」，只看视频模型任务；耗时/进度从任务接口同步。</p>
       <p><b>4. 跨域要求</b>：浏览器直连中转站需要站点允许跨域（CORS）。若提示「Failed to fetch / 跨域失败」，请按 README 给站点加 CORS 头（三个接口都要）。</p>
       <p><b>5. 安装到桌面/主屏幕</b>：用 HTTPS 打开后，Chrome 菜单选「安装」，Safari 选「添加到主屏幕」。</p>
       <p><b>隐私</b>：本页面是公开工具，任何人都能打开，但不会收集你的密钥；密钥只在你浏览器里，直接发给中转站。公共电脑请勿勾选「记住密钥」。</p>
@@ -1759,8 +1783,7 @@ table.data-table tbody tr.ok td { color: var(--text); }
         <td>${t.status}</td>
         <td class="num">${escapeHtml(t.progress || '100%')}</td>
         <td class="num">${taskVideoLink(t)}</td>
-        <td><a href="#" class="task-detail-link" data-idx="${i}">查看详情</a>${t.status === '失败' && (t.failReason || t.reason)
-          ? `<div class="task-reason" title="${escapeHtml(t.failReason || t.reason)}">${escapeHtml(t.failReason || t.reason)}</div>` : ''}</td>
+        <td><a href="#" class="task-detail-link" data-idx="${i}">查看详情</a></td>
         <td class="num">${amount}</td></tr>`;
     }).join('');
   }
