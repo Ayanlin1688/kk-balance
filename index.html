@@ -434,6 +434,44 @@ table.data-table tbody tr.ok td { color: var(--text); }
   -webkit-box-orient: vertical;
 }
 
+
+/* ---------- 通用日志 / 日志详情 ---------- */
+.log-detail-panel { max-height: 92vh; }
+.log-detail-panel #logDetailBody { overflow-y: auto; padding-right: 2px; }
+.log-main-fields { margin-bottom: 2px; }
+.log-section {
+  margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border);
+}
+.log-section h4 {
+  margin: 0 0 6px; font-size: 13px; color: #334155;
+}
+.log-content {
+  white-space: pre-wrap; word-break: break-word; font-size: 12.5px;
+  color: var(--muted); line-height: 1.55;
+  background: #f8fafc; border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px;
+}
+.log-images {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 8px;
+}
+.log-images img {
+  width: 100%; aspect-ratio: 1 / 1; object-fit: cover;
+  border-radius: 8px; border: 1px solid var(--border); background: #f1f5f9;
+}
+
+@media (max-width: 760px) {
+  #generalTable { min-width: 0; width: 100%; table-layout: fixed; font-size: 12px; }
+  #generalTable th, #generalTable td { padding: 9px 4px; }
+  #generalTable th:nth-child(2), #generalTable td:nth-child(2),
+  #generalTable th:nth-child(4), #generalTable td:nth-child(4),
+  #generalTable th:nth-child(5), #generalTable td:nth-child(5),
+  #generalTable th:nth-child(7), #generalTable td:nth-child(7) { display: none; }
+  #generalTable th:nth-child(1) { width: 27%; }
+  #generalTable th:nth-child(3) { width: 32%; }
+  #generalTable th:nth-child(6) { width: 20%; }
+  #generalTable th:nth-child(8) { width: 21%; }
+  .log-images { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); }
+}
+
 </style>
 </head>
 <body>
@@ -530,6 +568,7 @@ table.data-table tbody tr.ok td { color: var(--text); }
       <button data-mode="fail" class="chip" type="button">失败</button>
       <button data-mode="refund" class="chip" type="button">退款</button>
       <button id="btnTasks" class="chip ghost-chip" type="button">任务日志</button>
+      <button id="btnGeneral" class="chip ghost-chip" type="button">通用日志</button>
       <span id="recordsSummary" class="muted small"></span>
     </div>
     <div class="table-wrap grow">
@@ -573,6 +612,43 @@ table.data-table tbody tr.ok td { color: var(--text); }
       </table>
     </div>
     <div class="muted small note">仅显示当前 API 密钥的视频任务；耗时、起始/完成时间、失败原因来自站点任务接口。点击「查看详情」查看完整信息。</div>
+  </div>
+</div>
+
+<!-- 通用日志 -->
+<div id="generalModal" class="modal hidden" role="dialog" aria-modal="true">
+  <div class="modal-panel wide">
+    <div class="modal-head">
+      <div>
+        <h3>通用日志</h3>
+        <div id="generalSub" class="muted small"></div>
+      </div>
+      <div class="modal-actions"><button class="ghost" data-close="general" type="button">关闭</button></div>
+    </div>
+    <div class="table-wrap grow">
+      <table class="data-table" id="generalTable">
+        <thead><tr>
+          <th>时间</th><th>令牌</th><th>模型</th><th>流</th><th class="num">Token</th>
+          <th class="num">费用（¥）</th><th class="num">耗时</th><th>详情</th>
+        </tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <div class="muted small note">只显示当前 API 密钥的日志；图片模型可在「查看详情」里查看已缓存图片。</div>
+  </div>
+</div>
+
+<!-- 日志详情 -->
+<div id="logDetailModal" class="modal hidden" role="dialog" aria-modal="true">
+  <div class="modal-panel narrow log-detail-panel">
+    <div class="modal-head">
+      <div>
+        <h3>日志详情</h3>
+        <div id="logDetailSub" class="muted small"></div>
+      </div>
+      <div class="modal-actions"><button class="ghost" data-close="logDetail" type="button">关闭</button></div>
+    </div>
+    <div id="logDetailBody"></div>
   </div>
 </div>
 
@@ -1404,6 +1480,133 @@ table.data-table tbody tr.ok td { color: var(--text); }
     $('#recordsDetail').textContent = text;
   }
 
+  /* ---------------- 通用日志 ---------------- */
+  const BILLING_LABELS = {
+    'per-request': '按次调用',
+    'per-second': '按秒计费',
+    'image_resolution': '按分辨率',
+    'image': '图片计费',
+  };
+
+  function mediaUrl(url) {
+    const s = String(url || '');
+    if (!s) return '';
+    // Worker 代理模式：图片走同源 /image-cache/*，不暴露上游域名
+    if (!state.site && /^https?:\/\/api\.kkone\.vip\/image-cache\//i.test(s)) {
+      return s.replace(/^https?:\/\/api\.kkone\.vip/i, '');
+    }
+    return s;
+  }
+
+  function formatLogContent(row, o) {
+    const parts = Array.isArray(o.content_parts) ? o.content_parts : [];
+    if (parts.length) {
+      const labelMap = { Size: '大小', Quality: '品质', 'Image count': '生成数量' };
+      return parts.map(part => {
+        let text = String(part.key || '');
+        const params = part.params || {};
+        text = text.replace(/\{\{(\w+)\}\}/g, (m, k) => (params[k] !== undefined ? params[k] : m));
+        const head = text.split(' ')[0];
+        if (labelMap[head]) text = labelMap[head] + text.slice(head.length);
+        return text;
+      }).join('，') || '-';
+    }
+    return String(row.content || '').trim() || '-';
+  }
+
+  function generalFeeText(row) {
+    const fee = logPriceYuan(row);
+    if (fee < 0) return `−¥${fmtMoney(Math.abs(fee))}`;
+    return `¥${fmtMoney(fee)}`;
+  }
+
+  function renderGeneral() {
+    const rows = state.generalRows || [];
+    const tbody = $('#generalTable tbody');
+    tbody.innerHTML = rows.map((r, i) => {
+      const tokens = (Number(r.prompt_tokens || 0) || Number(r.completion_tokens || 0))
+        ? `${r.prompt_tokens || 0} / ${r.completion_tokens || 0}` : '-';
+      const kind = logKind(r);
+      const cls = kind === 'fail' ? 'fail' : kind === 'refund' ? 'refund' : 'ok';
+      return `<tr data-idx="${i}" class="${cls}">
+        <td>${fmtTime(r.created_at, true)}</td>
+        <td title="${escapeHtml(r.token_name || '')}">${escapeHtml(r.token_name || '-')}</td>
+        <td title="${escapeHtml(r.model_name || '')}">${escapeHtml(r.model_name || '-')}</td>
+        <td>${r.is_stream ? '流' : '非流'}</td>
+        <td class="num">${escapeHtml(tokens)}</td>
+        <td class="num">${generalFeeText(r)}</td>
+        <td class="num">${r.use_time !== undefined && r.use_time !== null ? `${escapeHtml(String(r.use_time))}s` : '-'}</td>
+        <td><a href="#" class="log-detail-link" data-idx="${i}">查看详情</a></td>
+      </tr>`;
+    }).join('');
+    $('#generalSub').textContent = `${state.logKey ? maskKey(state.logKey) : ''} · 仅当前密钥 · ${rows.length} 条`;
+  }
+
+  function openGeneral() {
+    state.generalRows = state.logAll.slice();
+    renderGeneral();
+    show($('#generalModal'));
+  }
+
+  function logDetailField(label, value) {
+    return `<dt>${escapeHtml(label)}</dt><dd>${value}</dd>`;
+  }
+
+  function showLogDetail(idx) {
+    const row = (state.generalRows || [])[idx];
+    if (!row) return;
+    const o = parseOther(row);
+    const kind = logKind(row);
+    const statusText = kind === 'fail' ? '错误' : kind === 'refund' ? '退款' : '消耗';
+    const mode = BILLING_LABELS[o.billing_mode] || o.billing_mode || '-';
+    const priceYuan = Number(o.model_price) > 0 ? Number(o.model_price) * CFG.yuanPerUsd : null;
+    const groupRatio = Number(o.group_ratio || 1) || 1;
+    const totalYuan = Math.abs(logPriceYuan(row));
+    const images = Array.isArray(o.image_cache_urls) ? o.image_cache_urls.filter(Boolean) : [];
+    const expires = Number(o.image_cache_expires_at || 0);
+    const expiresText = expires ? fmtTime(expires, true) : '-';
+
+    const fields = [
+      ['请求 ID', escapeHtml(row.request_id || '-')],
+      ['令牌', escapeHtml(row.token_name || '-')],
+      ['分组', escapeHtml(row.group || '-')],
+      ['IP 地址', escapeHtml(row.ip || '-')],
+      ['响应时间', row.use_time !== undefined && row.use_time !== null ? `${escapeHtml(String(row.use_time))}s` : '-'],
+      ['状态', escapeHtml(statusText)],
+    ];
+
+    const tokenPart = `<div class="log-section"><h4>Token 明细</h4><dl class="kv">
+      ${logDetailField('输入 Token', escapeHtml(String(row.prompt_tokens || 0)))}
+      ${logDetailField('输出 Token', escapeHtml(String(row.completion_tokens || 0)))}
+    </dl></div>`;
+
+    const billingPart = `<div class="log-section"><h4>计费详情</h4><dl class="kv">
+      ${logDetailField('计费模式', escapeHtml(mode))}
+      ${logDetailField('模型价格', priceYuan !== null ? `¥${fmtMoney(priceYuan)}` : '-')}
+      ${logDetailField('分组倍率', `${groupRatio.toFixed(4)}x`)}
+      ${logDetailField('总费用', `¥${fmtMoney(totalYuan)}`)}
+    </dl></div>`;
+
+    const contentPart = `<div class="log-section"><h4>内容</h4><div class="log-content">${escapeHtml(formatLogContent(row, o))}</div></div>`;
+
+    let imagePart = '';
+    if (images.length) {
+      imagePart = `<div class="log-section"><h4>已缓存图片 <span class="muted small">${images.length} 张 · 可用至 ${escapeHtml(expiresText)}</span></h4>
+        <div class="log-images">${images.map(u => `<a href="${escapeHtml(mediaUrl(u))}" target="_blank" rel="noopener noreferrer"><img src="${escapeHtml(mediaUrl(u))}" alt="生成图片" loading="lazy"></a>`).join('')}</div>
+      </div>`;
+    }
+
+    $('#logDetailSub').textContent = `${state.logKey ? maskKey(state.logKey) : ''} · ${statusText}`;
+    $('#logDetailBody').innerHTML = `
+      <dl class="kv log-main-fields">${fields.map(([k, v]) => logDetailField(k, v)).join('')}</dl>
+      ${imagePart}
+      ${tokenPart}
+      ${billingPart}
+      ${contentPart}
+    `;
+    show($('#logDetailModal'));
+  }
+
   /* ---------------- 任务日志 ---------------- */
   const ACTION_LABELS = {
     image_to_video: '图生视频',
@@ -1867,6 +2070,13 @@ table.data-table tbody tr.ok td { color: var(--text); }
       if (state.logKey) openRecords(state.logKey);
     });
     $('#btnTasks').addEventListener('click', openTasks);
+    $('#btnGeneral').addEventListener('click', openGeneral);
+    $('#generalTable').addEventListener('click', e => {
+      const a = e.target.closest('.log-detail-link');
+      if (!a) return;
+      e.preventDefault();
+      showLogDetail(Number(a.dataset.idx));
+    });
     $('#btnPrev').addEventListener('click', () => { state.logPage--; renderRecords(); });
     $('#btnNext').addEventListener('click', () => { state.logPage++; renderRecords(); });
     $('#recordFilters').addEventListener('click', e => {
@@ -1938,7 +2148,7 @@ table.data-table tbody tr.ok td { color: var(--text); }
       if ($('#rememberKeys').checked) saveKeys();
     });
     $$('[data-close]').forEach(btn => btn.addEventListener('click', () => {
-      const map = { records: '#recordsModal', tasks: '#taskModal', taskDetail: '#taskDetailModal', help: '#helpModal', calc: '#calcModal' };
+      const map = { records: '#recordsModal', tasks: '#taskModal', taskDetail: '#taskDetailModal', help: '#helpModal', calc: '#calcModal', general: '#generalModal', logDetail: '#logDetailModal' };
       hide($(map[btn.dataset.close]));
     }));
     $$('.modal').forEach(m => m.addEventListener('click', e => {
