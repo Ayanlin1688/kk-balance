@@ -688,7 +688,7 @@ table.data-table tbody tr.ok td { color: var(--text); }
     refreshMs: 5 * 60 * 1000,
     alert: { spendRatio: 0.30, hoursLeft: 2, lowYuan: 2, minHourly: 0.1, cooldownMin: 30 },
   };
-  const VIDEO_HINTS = ['video', 'muse', 'minimax', 'wan-3', 'seedance', 'magi'];
+  const VIDEO_HINTS = ['video', 'muse', 'minimax', 'wan', 'seedance', 'magi', 'vidu', 'kling', 'runway', 'pika', 'luma', 'veo', 'sora', 'hailuo', 'hunyuan', 'ltx'];
   const VIDEO_CALL_PRICES = {
     'video-v2': 4.50,
     'video-v2-480p': 3.50,
@@ -1184,6 +1184,13 @@ table.data-table tbody tr.ok td { color: var(--text); }
     const n = String(name || '').toLowerCase();
     return VIDEO_HINTS.some(h => n.includes(h));
   }
+
+  // 不只靠模型名：上游视频任务的 request_path 一定是 /v1/videos 或 /v1/video/generations
+  function isVideoTask(row, o) {
+    if (isVideoModel(row && row.model_name)) return true;
+    const path = String((o || {}).request_path || '').toLowerCase();
+    return !!(o && o.is_task) && (path.includes('/v1/videos') || path.includes('/v1/video/generations'));
+  }
   function videoTablePrice(name) {
     name = String(name || '');
     if (name.includes('按秒') || name.toLowerCase().includes('per second')) return null;
@@ -1448,7 +1455,7 @@ table.data-table tbody tr.ok td { color: var(--text); }
     rows.forEach(r => {
       const tid = taskIdOf(r);
       const model = r.model_name || '';
-      if (!tid || !isVideoModel(model)) return;
+      if (!tid || !isVideoTask(r, parseOther(r))) return;
       const o = parseOther(r);
       const info = videoTaskInfo(r);
       const kind = logKind(r);
@@ -1501,7 +1508,7 @@ table.data-table tbody tr.ok td { color: var(--text); }
   }
 
   function taskVideoLink(t) {
-    if (!t.videoUrl) return '-';
+    if (!t.videoUrl) return t.status === '进行中' ? '加载中' : '-';
     const url = String(t.videoUrl);
     if (!/^https?:\/\//i.test(url) && !url.startsWith('/')) return '-';
     return `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">预览视频</a>`;
