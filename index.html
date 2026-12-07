@@ -463,12 +463,11 @@ table.data-table tbody tr.ok td { color: var(--text); }
   #generalTable th, #generalTable td { padding: 9px 4px; }
   #generalTable th:nth-child(2), #generalTable td:nth-child(2),
   #generalTable th:nth-child(4), #generalTable td:nth-child(4),
-  #generalTable th:nth-child(5), #generalTable td:nth-child(5),
-  #generalTable th:nth-child(7), #generalTable td:nth-child(7) { display: none; }
+  #generalTable th:nth-child(6), #generalTable td:nth-child(6) { display: none; }
   #generalTable th:nth-child(1) { width: 27%; }
   #generalTable th:nth-child(3) { width: 32%; }
-  #generalTable th:nth-child(6) { width: 20%; }
-  #generalTable th:nth-child(8) { width: 21%; }
+  #generalTable th:nth-child(5) { width: 20%; }
+  #generalTable th:nth-child(7) { width: 21%; }
   .log-images { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); }
 }
 
@@ -568,7 +567,7 @@ table.data-table tbody tr.ok td { color: var(--text); }
       <button data-mode="fail" class="chip" type="button">失败</button>
       <button data-mode="refund" class="chip" type="button">退款</button>
       <button id="btnTasks" class="chip ghost-chip" type="button">任务日志</button>
-      <button id="btnGeneral" class="chip ghost-chip" type="button">通用日志</button>
+      <button id="btnGeneral" class="chip ghost-chip" type="button">图片日志</button>
       <span id="recordsSummary" class="muted small"></span>
     </div>
     <div class="table-wrap grow">
@@ -620,7 +619,7 @@ table.data-table tbody tr.ok td { color: var(--text); }
   <div class="modal-panel wide">
     <div class="modal-head">
       <div>
-        <h3>通用日志</h3>
+        <h3>图片日志</h3>
         <div id="generalSub" class="muted small"></div>
       </div>
       <div class="modal-actions"><button class="ghost" data-close="general" type="button">关闭</button></div>
@@ -628,13 +627,13 @@ table.data-table tbody tr.ok td { color: var(--text); }
     <div class="table-wrap grow">
       <table class="data-table" id="generalTable">
         <thead><tr>
-          <th>时间</th><th>令牌</th><th>模型</th><th>流</th><th class="num">Token</th>
+          <th>时间</th><th>令牌</th><th>模型</th><th class="num">Token</th>
           <th class="num">费用（¥）</th><th class="num">耗时</th><th>详情</th>
         </tr></thead>
         <tbody></tbody>
       </table>
     </div>
-    <div class="muted small note">只显示当前 API 密钥的日志；图片模型可在「查看详情」里查看已缓存图片。</div>
+    <div class="muted small note">只显示当前 API 密钥的图片模型日志；点击「查看详情」查看生成图片。</div>
   </div>
 </div>
 
@@ -1481,11 +1480,26 @@ table.data-table tbody tr.ok td { color: var(--text); }
   }
 
   /* ---------------- 通用日志 ---------------- */
+  const IMAGE_HINTS = ['image', 'imagen', 'dall-e', 'dall·e', 'flux', 'banana', 'seedream', 'qwen-image', 'midjourney', 'stable-diffusion', 'sdxl', 'kolors', 'ideogram', 'recraft', 'wanx'];
+
+  function isImageLog(row, o) {
+    const n = String((row && row.model_name) || '').toLowerCase();
+    if (!n) return false;
+    if (isVideoModel(n)) return false;
+    if (IMAGE_HINTS.some(h => n.includes(h))) return true;
+    if (String((row && row.group) || '').includes('图片')) return true;
+    const path = String((o || {}).request_path || '').toLowerCase();
+    if (path.includes('/images') || path.includes('images/generations')) return true;
+    if (path.includes(':generatecontent') && n.includes('banana')) return true;
+    return false;
+  }
+
   const BILLING_LABELS = {
     'per-request': '按次调用',
     'per-second': '按秒计费',
     'image_resolution': '按分辨率',
     'image': '图片计费',
+    'tiered_expr': '按 Token 阶梯',
   };
 
   function mediaUrl(url) {
@@ -1501,13 +1515,13 @@ table.data-table tbody tr.ok td { color: var(--text); }
   function formatLogContent(row, o) {
     const parts = Array.isArray(o.content_parts) ? o.content_parts : [];
     if (parts.length) {
-      const labelMap = { Size: '大小', Quality: '品质', 'Image count': '生成数量' };
       return parts.map(part => {
         let text = String(part.key || '');
         const params = part.params || {};
         text = text.replace(/\{\{(\w+)\}\}/g, (m, k) => (params[k] !== undefined ? params[k] : m));
-        const head = text.split(' ')[0];
-        if (labelMap[head]) text = labelMap[head] + text.slice(head.length);
+        text = text.replace(/^Size\b/i, '大小')
+          .replace(/^Quality\b/i, '品质')
+          .replace(/^Image count\b/i, '生成数量');
         return text;
       }).join('，') || '-';
     }
@@ -1532,18 +1546,17 @@ table.data-table tbody tr.ok td { color: var(--text); }
         <td>${fmtTime(r.created_at, true)}</td>
         <td title="${escapeHtml(r.token_name || '')}">${escapeHtml(r.token_name || '-')}</td>
         <td title="${escapeHtml(r.model_name || '')}">${escapeHtml(r.model_name || '-')}</td>
-        <td>${r.is_stream ? '流' : '非流'}</td>
         <td class="num">${escapeHtml(tokens)}</td>
         <td class="num">${generalFeeText(r)}</td>
         <td class="num">${r.use_time !== undefined && r.use_time !== null ? `${escapeHtml(String(r.use_time))}s` : '-'}</td>
         <td><a href="#" class="log-detail-link" data-idx="${i}">查看详情</a></td>
       </tr>`;
     }).join('');
-    $('#generalSub').textContent = `${state.logKey ? maskKey(state.logKey) : ''} · 仅当前密钥 · ${rows.length} 条`;
+    $('#generalSub').textContent = `${state.logKey ? maskKey(state.logKey) : ''} · 仅当前密钥 · 图片日志 ${rows.length} 条`;
   }
 
   function openGeneral() {
-    state.generalRows = state.logAll.slice();
+    state.generalRows = state.logAll.filter(r => isImageLog(r, parseOther(r)));
     renderGeneral();
     show($('#generalModal'));
   }
@@ -1594,6 +1607,8 @@ table.data-table tbody tr.ok td { color: var(--text); }
       imagePart = `<div class="log-section"><h4>已缓存图片 <span class="muted small">${images.length} 张 · 可用至 ${escapeHtml(expiresText)}</span></h4>
         <div class="log-images">${images.map(u => `<a href="${escapeHtml(mediaUrl(u))}" target="_blank" rel="noopener noreferrer"><img src="${escapeHtml(mediaUrl(u))}" alt="生成图片" loading="lazy"></a>`).join('')}</div>
       </div>`;
+    } else {
+      imagePart = `<div class="log-section"><h4>已缓存图片</h4><div class="muted small">暂无缓存图片</div></div>`;
     }
 
     $('#logDetailSub').textContent = `${state.logKey ? maskKey(state.logKey) : ''} · ${statusText}`;
