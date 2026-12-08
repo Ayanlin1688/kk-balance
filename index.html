@@ -518,6 +518,74 @@ table.data-table tbody tr.ok td { color: var(--text); }
   background: #f8fafc;
 }
 
+
+/* ---------- 手机端：所有日志改为卡片，字段全量显示 ---------- */
+@media (max-width: 760px) {
+  #recordsTable, #taskTable, #generalTable {
+    display: block; width: 100%; min-width: 0; table-layout: auto;
+    border-collapse: separate; border-spacing: 0;
+  }
+  #recordsTable thead, #taskTable thead, #generalTable thead { display: none; }
+  #recordsTable tbody, #taskTable tbody, #generalTable tbody { display: block; }
+  #recordsTable tbody tr, #taskTable tbody tr, #generalTable tbody tr {
+    display: block; margin: 0 0 8px; padding: 8px 10px;
+    border: 1px solid var(--border); border-radius: 12px; background: #fff;
+  }
+  #recordsTable tbody tr.selected, #taskTable tbody tr.selected {
+    background: #eff6ff; border-color: #bfdbfe;
+  }
+  #recordsTable td, #taskTable td, #generalTable td {
+    display: flex !important; align-items: flex-start; justify-content: space-between;
+    gap: 10px; width: auto !important; max-width: none; padding: 3px 0 !important;
+    border: 0 !important; white-space: normal; overflow: visible; text-align: left;
+    word-break: break-word; font-size: 12px;
+  }
+  #recordsTable td::before, #taskTable td::before, #generalTable td::before {
+    content: attr(data-label); flex: 0 0 72px; color: var(--muted);
+    font-size: 11.5px; line-height: 1.5;
+  }
+  #recordsTable td.num, #taskTable td.num, #generalTable td.num { text-align: right; }
+  #taskTable tr.task-reason-row {
+    margin: -4px 0 8px; padding: 7px 10px;
+    border-top: 0; border-radius: 0 0 12px 12px; background: #fff7f7;
+  }
+  #taskTable tr.task-reason-row td {
+    display: block !important; padding: 0 !important;
+    color: #b91c1c; font-size: 12px; line-height: 1.45;
+  }
+  #taskTable tr.task-reason-row td::before { content: none; }
+  #recordsTable a, #taskTable a, #generalTable a { white-space: nowrap; }
+}
+
+
+/* 手机端卡片：双列紧凑排版，字段全量保留 */
+@media (max-width: 760px) {
+  #recordsTable tbody tr, #taskTable tbody tr, #generalTable tbody tr {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 4px 14px;
+    padding: 9px 10px;
+  }
+  #recordsTable td, #taskTable td, #generalTable td {
+    padding: 1px 0 !important; min-width: 0;
+  }
+  #recordsTable td[data-label="时间"],
+  #recordsTable td[data-label="模型"],
+  #recordsTable td[data-label="详情"],
+  #taskTable td[data-label="提交时间"],
+  #taskTable td[data-label="任务 ID"],
+  #taskTable td[data-label="模型"],
+  #taskTable td[data-label="详情"],
+  #generalTable td[data-label="时间"],
+  #generalTable td[data-label="模型"],
+  #generalTable td[data-label="详情"] {
+    grid-column: 1 / -1;
+  }
+  #recordsTable td[data-label="详情"],
+  #taskTable td[data-label="详情"],
+  #generalTable td[data-label="详情"] { justify-content: flex-end; }
+  #taskTable tr.task-reason-row { display: block; }
+  #taskTable tr.task-reason-row td { display: block !important; }
+}
+
 </style>
 </head>
 <body>
@@ -1453,14 +1521,14 @@ table.data-table tbody tr.ok td { color: var(--text); }
         ? `${r.prompt_tokens || 0} / ${r.completion_tokens || 0}` : '-';
       const use = Number(r.use_time || 0) ? `${Number(r.use_time)}s` : '-';
       return `<tr data-idx="${start + i}" class="${kind === 'fail' ? 'fail' : kind === 'refund' ? 'refund' : 'ok'}">
-        <td>${fmtTime(r.created_at, true)}</td>
-        <td title="${escapeHtml(r.token_name || '')}">${escapeHtml(r.token_name || '-')}</td>
-        <td title="${escapeHtml(r.model_name || '')}">${escapeHtml(r.model_name || '-')}</td>
-        <td>${r.is_stream ? '流' : '非流'}</td>
-        <td class="num">${escapeHtml(tokens)}</td>
-        <td class="num">${generalFeeText(r)}</td>
-        <td class="num">${use}</td>
-        <td><a href="#" class="record-detail-link" data-idx="${start + i}">查看详情</a></td>
+        <td data-label="时间">${fmtTime(r.created_at, true)}</td>
+        <td data-label="令牌" title="${escapeHtml(r.token_name || '')}">${escapeHtml(r.token_name || '-')}</td>
+        <td data-label="模型" title="${escapeHtml(r.model_name || '')}">${escapeHtml(r.model_name || '-')}</td>
+        <td data-label="流">${r.is_stream ? '流' : '非流'}</td>
+        <td data-label="Token" class="num">${escapeHtml(tokens)}</td>
+        <td data-label="费用（¥）" class="num">${generalFeeText(r)}</td>
+        <td data-label="耗时" class="num">${use}</td>
+        <td data-label="详情"><a href="#" class="record-detail-link" data-idx="${start + i}">查看详情</a></td>
       </tr>`;
     }).join('');
     $$('#recordsTable tbody tr').forEach(tr => {
@@ -1587,13 +1655,13 @@ table.data-table tbody tr.ok td { color: var(--text); }
       const kind = logKind(r);
       const cls = kind === 'fail' ? 'fail' : kind === 'refund' ? 'refund' : 'ok';
       return `<tr data-idx="${i}" class="${cls}">
-        <td>${fmtTime(r.created_at, true)}</td>
-        <td title="${escapeHtml(r.token_name || '')}">${escapeHtml(r.token_name || '-')}</td>
-        <td title="${escapeHtml(r.model_name || '')}">${escapeHtml(r.model_name || '-')}</td>
-        <td class="num">${escapeHtml(tokens)}</td>
-        <td class="num">${generalFeeText(r)}</td>
-        <td class="num">${r.use_time !== undefined && r.use_time !== null ? `${escapeHtml(String(r.use_time))}s` : '-'}</td>
-        <td><a href="#" class="log-detail-link" data-idx="${i}">查看详情</a></td>
+        <td data-label="时间">${fmtTime(r.created_at, true)}</td>
+        <td data-label="令牌" title="${escapeHtml(r.token_name || '')}">${escapeHtml(r.token_name || '-')}</td>
+        <td data-label="模型" title="${escapeHtml(r.model_name || '')}">${escapeHtml(r.model_name || '-')}</td>
+        <td data-label="Token" class="num">${escapeHtml(tokens)}</td>
+        <td data-label="费用（¥）" class="num">${generalFeeText(r)}</td>
+        <td data-label="耗时" class="num">${r.use_time !== undefined && r.use_time !== null ? `${escapeHtml(String(r.use_time))}s` : '-'}</td>
+        <td data-label="详情"><a href="#" class="log-detail-link" data-idx="${i}">查看详情</a></td>
       </tr>`;
     }).join('');
     $('#generalSub').textContent = `${state.logKey ? maskKey(state.logKey) : ''} · 仅当前密钥 · 图片日志 ${rows.length} 条`;
@@ -1800,15 +1868,15 @@ table.data-table tbody tr.ok td { color: var(--text); }
       const amount = t.status === '成功' ? `¥${fmtMoney(t.normal)}`
         : t.status === '进行中' ? '-' : '¥0.000';
       return `<tr data-idx="${i}" class="${cls}">
-        <td>${fmtTime(t.submitTime || t.time, true)}</td>
-        <td title="${escapeHtml(t.task)}">${escapeHtml(t.task)}</td>
-        <td title="${escapeHtml(t.model)}">${escapeHtml(t.model)}</td>
-        <td class="num">${fmtDuration(t.duration)}</td>
-        <td>${t.status}</td>
-        <td class="num">${escapeHtml(t.progress || '100%')}</td>
-        <td class="num">${taskVideoLink(t)}</td>
-        <td><a href="#" class="task-detail-link" data-idx="${i}">查看详情</a></td>
-        <td class="num">${amount}</td></tr>
+        <td data-label="提交时间">${fmtTime(t.submitTime || t.time, true)}</td>
+        <td data-label="任务 ID" title="${escapeHtml(t.task)}">${escapeHtml(t.task)}</td>
+        <td data-label="模型" title="${escapeHtml(t.model)}">${escapeHtml(t.model)}</td>
+        <td data-label="耗时" class="num">${fmtDuration(t.duration)}</td>
+        <td data-label="状态">${t.status}</td>
+        <td data-label="进度" class="num">${escapeHtml(t.progress || '100%')}</td>
+        <td data-label="制品" class="num">${taskVideoLink(t)}</td>
+        <td data-label="详情"><a href="#" class="task-detail-link" data-idx="${i}">查看详情</a></td>
+        <td data-label="费用（¥）" class="num">${amount}</td></tr>
         ${t.status === '失败' && (t.failReason || t.reason)
           ? `<tr class="task-reason-row"><td colspan="9">${escapeHtml(t.failReason || t.reason)}</td></tr>` : ''}`;
     }).join('');
