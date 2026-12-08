@@ -340,26 +340,26 @@ table.data-table tbody tr.ok td { color: var(--text); }
     min-width: 0; width: 100%; table-layout: fixed; font-size: 12px;
   }
   #recordsTable th, #recordsTable td { padding: 9px 5px; }
+  #recordsTable th:nth-child(2), #recordsTable td:nth-child(2),
   #recordsTable th:nth-child(4), #recordsTable td:nth-child(4),
   #recordsTable th:nth-child(5), #recordsTable td:nth-child(5),
-  #recordsTable th:nth-child(6), #recordsTable td:nth-child(6),
-  #recordsTable th:nth-child(8), #recordsTable td:nth-child(8) { display: none; }
-  #recordsTable th:nth-child(1) { width: 39%; }
-  #recordsTable th:nth-child(2) { width: 14%; }
-  #recordsTable th:nth-child(3) { width: 29%; }
-  #recordsTable th:nth-child(7) { width: 18%; }
+  #recordsTable th:nth-child(7), #recordsTable td:nth-child(7) { display: none; }
+  #recordsTable th:nth-child(1) { width: 30%; }
+  #recordsTable th:nth-child(3) { width: 32%; }
+  #recordsTable th:nth-child(6) { width: 18%; }
+  #recordsTable th:nth-child(8) { width: 20%; }
   #taskTable { min-width: 0; width: 100%; table-layout: fixed; font-size: 12px; }
   #taskTable th, #taskTable td { padding: 9px 4px; }
   /* 手机端只保留：提交时间 / 模型 / 状态 / 详情 / 费用 */
   #taskTable th:nth-child(2), #taskTable td:nth-child(2),
   #taskTable th:nth-child(4), #taskTable td:nth-child(4),
   #taskTable th:nth-child(6), #taskTable td:nth-child(6),
-  #taskTable th:nth-child(7), #taskTable td:nth-child(7) { display: none; }
+  #taskTable th:nth-child(8), #taskTable td:nth-child(8) { display: none; }
   #taskTable .task-reason { display: none; }
   #taskTable th:nth-child(1) { width: 25%; }
   #taskTable th:nth-child(3) { width: 24%; }
   #taskTable th:nth-child(5) { width: 13%; }
-  #taskTable th:nth-child(8) { width: 17%; }
+  #taskTable th:nth-child(7) { width: 17%; }
   #taskTable th:nth-child(9) { width: 21%; }
   .filters { gap: 5px; }
   .chip { padding: 4px 10px; font-size: 12px; }
@@ -499,6 +499,25 @@ table.data-table tbody tr.ok td { color: var(--text); }
   .log-images { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); }
 }
 
+
+.task-reason-row td {
+  color: #b91c1c;
+  background: #fff7f7;
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: normal;
+  text-align: left;
+  padding: 5px 10px;
+}
+.log-image-expired {
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  padding: 12px;
+  color: var(--muted);
+  font-size: 12.5px;
+  background: #f8fafc;
+}
+
 </style>
 </head>
 <body>
@@ -585,6 +604,8 @@ table.data-table tbody tr.ok td { color: var(--text); }
         <div id="recordsSub" class="muted small"></div>
       </div>
       <div class="modal-actions">
+        <button id="btnGeneral" class="ghost" type="button">图片日志</button>
+        <button id="btnTasks" class="ghost" type="button">视频日志</button>
         <button id="btnRecordsRefresh" type="button">刷新</button>
         <button class="ghost" data-close="records" type="button">关闭</button>
       </div>
@@ -594,18 +615,14 @@ table.data-table tbody tr.ok td { color: var(--text); }
       <button data-mode="ok" class="chip" type="button">成功</button>
       <button data-mode="fail" class="chip" type="button">失败</button>
       <button data-mode="refund" class="chip" type="button">退款</button>
-      <span class="filter-actions">
-        <button id="btnTasks" class="chip ghost-chip" type="button">视频日志</button>
-        <button id="btnGeneral" class="chip ghost-chip" type="button">图片日志</button>
-      </span>
       <span id="recordsSummary" class="muted small"></span>
     </div>
     <div class="table-wrap grow">
       <table class="data-table" id="recordsTable">
         <thead><tr>
-          <th>时间</th><th>结果</th><th>模型</th><th>分组</th>
-          <th class="num">Token</th><th class="num">秒数</th>
-          <th class="num">费用（¥）</th><th class="num">耗时</th>
+          <th>时间</th><th>令牌</th><th>模型</th><th>流</th>
+          <th class="num">Token</th><th class="num">费用（¥）</th>
+          <th class="num">耗时</th><th>详情</th>
         </tr></thead>
         <tbody></tbody>
       </table>
@@ -1432,30 +1449,27 @@ table.data-table tbody tr.ok td { color: var(--text); }
     const tbody = $('#recordsTable tbody');
     tbody.innerHTML = pageRows.map((r, i) => {
       const kind = logKind(r);
-      const result = { ok: '成功', fail: '失败', refund: '退款' }[kind] || '-';
-      const info = videoTaskInfo(r);
-      const seconds = info.seconds !== null ? `${info.seconds}s` : '-';
-      const price = logPriceYuan(r);
-      const priceText = kind === 'ok' ? fmtMoney(price)
-        : kind === 'refund' ? `−¥${fmtMoney(Math.abs(price))}` : '-';
       const tokens = (Number(r.prompt_tokens || 0) || Number(r.completion_tokens || 0))
         ? `${r.prompt_tokens || 0} / ${r.completion_tokens || 0}` : '-';
       const use = Number(r.use_time || 0) ? `${Number(r.use_time)}s` : '-';
       return `<tr data-idx="${start + i}" class="${kind === 'fail' ? 'fail' : kind === 'refund' ? 'refund' : 'ok'}">
         <td>${fmtTime(r.created_at, true)}</td>
-        <td>${result}</td>
+        <td title="${escapeHtml(r.token_name || '')}">${escapeHtml(r.token_name || '-')}</td>
         <td title="${escapeHtml(r.model_name || '')}">${escapeHtml(r.model_name || '-')}</td>
-        <td>${escapeHtml(r.group || '-')}</td>
-        <td class="num">${tokens}</td>
-        <td class="num">${seconds}</td>
-        <td class="num">${priceText}</td>
-        <td class="num">${use}</td></tr>`;
+        <td>${r.is_stream ? '流' : '非流'}</td>
+        <td class="num">${escapeHtml(tokens)}</td>
+        <td class="num">${generalFeeText(r)}</td>
+        <td class="num">${use}</td>
+        <td><a href="#" class="record-detail-link" data-idx="${start + i}">查看详情</a></td>
+      </tr>`;
     }).join('');
     $$('#recordsTable tbody tr').forEach(tr => {
-      tr.addEventListener('click', () => {
+      tr.addEventListener('click', e => {
+        e.preventDefault();
         $$('#recordsTable tbody tr').forEach(x => x.classList.remove('selected'));
         tr.classList.add('selected');
-        showRecordDetail(Number(tr.dataset.idx));
+        const row = filteredLogs()[Number(tr.dataset.idx)];
+        if (row) showLogDetail(row);
       });
     });
 
@@ -1595,8 +1609,8 @@ table.data-table tbody tr.ok td { color: var(--text); }
     return `<dt>${escapeHtml(label)}</dt><dd>${value}</dd>`;
   }
 
-  function showLogDetail(idx) {
-    const row = (state.generalRows || [])[idx];
+  function showLogDetail(rowOrIdx) {
+    const row = (typeof rowOrIdx === 'number') ? (state.generalRows || [])[rowOrIdx] : rowOrIdx;
     if (!row) return;
     const o = parseOther(row);
     const kind = logKind(row);
@@ -1634,8 +1648,12 @@ table.data-table tbody tr.ok td { color: var(--text); }
 
     let imagePart = '';
     if (images.length) {
+      const nowSec = Date.now() / 1000;
+      const expired = expires > 0 && expires < nowSec;
       imagePart = `<div class="log-section"><h4>已缓存图片 <span class="muted small">${images.length} 张 · 可用至 ${escapeHtml(expiresText)}</span></h4>
-        <div class="log-images">${images.map(u => `<a href="${escapeHtml(mediaUrl(u))}" target="_blank" rel="noopener noreferrer"><img src="${escapeHtml(mediaUrl(u))}" alt="生成图片" loading="lazy"></a>`).join('')}</div>
+        ${expired
+          ? '<div class="log-image-expired">图片缓存已过期，无法预览</div>'
+          : `<div class="log-images">${images.map(u => `<a class="log-image-item" href="${escapeHtml(mediaUrl(u))}" target="_blank" rel="noopener noreferrer"><img src="${escapeHtml(mediaUrl(u))}" alt="生成图片" loading="lazy"></a>`).join('')}</div>`}
       </div>`;
     } else {
       imagePart = `<div class="log-section"><h4>已缓存图片</h4><div class="muted small">暂无缓存图片</div></div>`;
@@ -1649,6 +1667,12 @@ table.data-table tbody tr.ok td { color: var(--text); }
       ${billingPart}
       ${contentPart}
     `;
+    $$('#logDetailBody .log-image-item img').forEach(img => {
+      img.addEventListener('error', () => {
+        const box = img.closest('.log-image-item');
+        if (box) box.outerHTML = '<div class="log-image-expired">图片加载失败或已过期</div>';
+      });
+    });
     show($('#logDetailModal'));
   }
 
@@ -1784,7 +1808,9 @@ table.data-table tbody tr.ok td { color: var(--text); }
         <td class="num">${escapeHtml(t.progress || '100%')}</td>
         <td class="num">${taskVideoLink(t)}</td>
         <td><a href="#" class="task-detail-link" data-idx="${i}">查看详情</a></td>
-        <td class="num">${amount}</td></tr>`;
+        <td class="num">${amount}</td></tr>
+        ${t.status === '失败' && (t.failReason || t.reason)
+          ? `<tr class="task-reason-row"><td colspan="9">${escapeHtml(t.failReason || t.reason)}</td></tr>` : ''}`;
     }).join('');
   }
 
