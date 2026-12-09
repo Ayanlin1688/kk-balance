@@ -594,6 +594,24 @@ table.data-table tbody tr.ok td { color: var(--text); }
   #recordsTable.hide-fee td:nth-child(6) { display: none !important; }
 }
 
+
+/* 今日 / 昨日 查账切换 */
+.day-tabs { display: flex; gap: 6px; margin-top: 7px; }
+.day-tab {
+  border: 0; border-radius: 999px; padding: 3px 12px;
+  background: #eef2f7; color: #475569; font-size: 12px;
+}
+.day-tab.active { background: var(--accent); color: #fff; }
+.empty-row td {
+  text-align: center; color: var(--muted); padding: 24px 8px !important;
+}
+@media (max-width: 760px) {
+  .day-tabs { margin-top: 5px; }
+  .day-tab { padding: 3px 12px; font-size: 12px; }
+  #recordsTable tr.empty-row { display: block; }
+  #recordsTable tr.empty-row td { display: block !important; text-align: center; }
+}
+
 </style>
 </head>
 <body>
@@ -678,6 +696,10 @@ table.data-table tbody tr.ok td { color: var(--text); }
       <div>
         <h3>使用记录</h3>
         <div id="recordsSub" class="muted small"></div>
+        <div class="day-tabs" id="recordsDayTabs">
+          <button class="day-tab active" data-day="today" type="button">今日</button>
+          <button class="day-tab" data-day="yesterday" type="button">昨日</button>
+        </div>
       </div>
       <div class="modal-actions">
         <button id="btnGeneral" class="ghost" type="button">图片日志</button>
@@ -981,6 +1003,7 @@ table.data-table tbody tr.ok td { color: var(--text); }
     logAll: [],
     logMatchedRefunds: new Set(),
     logMode: 'all',
+    logDay: 'today',
     logPage: 0,
     logTruncated: false,
     logKey: null,
@@ -1484,7 +1507,7 @@ table.data-table tbody tr.ok td { color: var(--text); }
   }
 
   /* ---------------- 使用记录 ---------------- */
-  async function fetchLogsSince(key, cutoff) {
+  async function fetchLogsSince(key, cutoff, end = Infinity) {
     const all = [];
     const seen = new Set();
     let truncated = false;
@@ -1503,12 +1526,18 @@ table.data-table tbody tr.ok td { color: var(--text); }
       if (rows.length < 1000) break;
       const oldest = Math.min(...rows.map(r => Number(r.created_at || 0)));
       if (oldest < cutoff) break;
+      if (oldest >= end) continue;
       if (page === 9 && added > 0) truncated = true;
     }
     return { rows: all, truncated };
   }
 
+  function logDayLabel() {
+    return state.logDay === 'yesterday' ? '昨日全天' : '今日 00:00 起';
+  }
+
   async function openRecords(key) {
+    if (state.logKey && state.logKey !== key) state.logDay = 'today';
     state.logKey = key;
     state.logMode = 'all';
     state.logPage = 0;
@@ -1517,18 +1546,23 @@ table.data-table tbody tr.ok td { color: var(--text); }
     state.logMatchedRefunds = new Set();
     state.taskDetails = new Map();
     const name = (state.views.get(key) || {}).name || maskKey(key);
-    $('#recordsSub').textContent = `${name} · ${maskKey(key)} · 今日 00:00 起`;
+    $('#recordsSub').textContent = `${name} · ${maskKey(key)} · ${logDayLabel()}`;
     $('#recordsSummary').textContent = '正在加载…';
     $('#recordsTable tbody').innerHTML = '';
     $('#recordsDetail').textContent = '';
     show($('#recordsModal'));
     try {
-      const start = new Date();
-      start.setHours(0, 0, 0, 0);
-      const cutoff = start.getTime() / 1000;
-      const fetched = await fetchLogsSince(key, cutoff);
+      const todayStart = new Date();
+      todayStart.setHours(0, 0, 0, 0);
+      const dayStart = new Date(todayStart);
+      if (state.logDay === 'yesterday') dayStart.setDate(dayStart.getDate() - 1);
+      const cutoff = dayStart.getTime() / 1000;
+      const end = state.logDay === 'today' ? Infinity : todayStart.getTime() / 1000;
+      const fetched = await fetchLogsSince(key, cutoff, end);
       const rows = fetched.rows;
-      const recent = rows.filter(r => logKind(r) !== 'other' && Number(r.created_at || 0) >= cutoff);
+      const recent = rows.filter(r => logKind(r) !== 'other'
+        && Number(r.created_at || 0) >= cutoff
+        && Number(r.created_at || 0) < end);
       const all = recent.slice().sort((a, b) => Number(b.created_at || 0) - Number(a.created_at || 0));
       const { matchedCharges, matchedRefunds, unmatched } = pairRefunds(all);
       state.logAll = all;
@@ -1551,6 +1585,9 @@ table.data-table tbody tr.ok td { color: var(--text); }
   function renderRecords() {
     const data = filteredLogs();
     $('#recordsTable').classList.toggle('hide-fee', state.logMode === 'ok');
+    $$('#recordsDayTabs [data-day]').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.day === state.logDay);
+    });
     const total = data.length;
     const pages = Math.max(1, Math.ceil(total / CFG.pageSize));
     state.logPage = Math.max(0, Math.min(state.logPage, pages - 1));
@@ -1573,6 +1610,9 @@ table.data-table tbody tr.ok td { color: var(--text); }
         <td data-label="详情"><a href="#" class="record-detail-link" data-idx="${start + i}">查看详情</a></td>
       </tr>`;
     }).join('');
+    if (!pageRows.length) {
+      tbody.innerHTML = '<tr class="empty-row"><td colspan="8">没有记录</td></tr>';
+    }
     $$('#recordsTable tbody tr').forEach(tr => {
       tr.addEventListener('click', e => {
         e.preventDefault();
@@ -1593,13 +1633,13 @@ table.data-table tbody tr.ok td { color: var(--text); }
     const warn = state.logTruncated ? ' ⚠ 今日记录超过 10000 条，合计可能不完整' : '';
     let summary = '';
     if (state.logMode === 'all') {
-      summary = `今日 00:00 起：成功 ${okRows.length} · 失败 ${failRows.length} · 退款 ${refundRows.length} · 正常价合计 ¥${fmtMoney(net)}（按对外正常价，退款已冲抵）${warn}`;
+      summary = `${logDayLabel()}：成功 ${okRows.length} · 失败 ${failRows.length} · 退款 ${refundRows.length} · 正常价合计 ¥${fmtMoney(net)}（按对外正常价，退款已冲抵）${warn}`;
     } else if (state.logMode === 'ok') {
-      summary = `今日 00:00 起成功 ${okRows.length} 条（含退款记录冲抵前，金额请看「全部」）${warn}`;
+      summary = `${logDayLabel()}成功 ${okRows.length} 条（含退款记录冲抵前，金额请看「全部」）${warn}`;
     } else if (state.logMode === 'fail') {
-      summary = `今日 00:00 起失败 ${failRows.length} 条（不计入合计）${warn}`;
+      summary = `${logDayLabel()}失败 ${failRows.length} 条（不计入合计）${warn}`;
     } else {
-      summary = `今日 00:00 起退款 ${refundRows.length} 条 · 正常价 −¥${fmtMoney(refundTotal)}（其中 ${matchedCount} 条已冲抵成功记录）${warn}`;
+      summary = `${logDayLabel()}退款 ${refundRows.length} 条 · 正常价 −¥${fmtMoney(refundTotal)}（其中 ${matchedCount} 条已冲抵成功记录）${warn}`;
     }
     $('#recordsSummary').textContent = summary;
     $('#recordsPage').textContent = `第 ${state.logPage + 1}/${pages} 页 · 每页 ${CFG.pageSize} 条`;
@@ -1705,7 +1745,7 @@ table.data-table tbody tr.ok td { color: var(--text); }
         <td data-label="详情"><a href="#" class="log-detail-link" data-idx="${i}">查看详情</a></td>
       </tr>`;
     }).join('');
-    $('#generalSub').textContent = `${state.logKey ? maskKey(state.logKey) : ''} · 仅当前密钥 · 图片日志 ${rows.length} 条`;
+    $('#generalSub').textContent = `${state.logKey ? maskKey(state.logKey) : ''} · 仅当前密钥 · ${state.logDay === 'yesterday' ? '昨日' : '今日'} · 图片日志 ${rows.length} 条`;
   }
 
   function openGeneral() {
@@ -1897,7 +1937,7 @@ table.data-table tbody tr.ok td { color: var(--text); }
 
   function updateTaskSub(done, total) {
     const key = state.logKey ? maskKey(state.logKey) : '';
-    let text = `${key} · 仅当前密钥 · 视频任务 ${state.tasks.length} 个`;
+    let text = `${key} · 仅当前密钥 · ${state.logDay === 'yesterday' ? '昨日' : '今日'} · 视频任务 ${state.tasks.length} 个`;
     if (total && done < total) text += ` · 同步详情 ${done}/${total}`;
     $('#taskSub').textContent = text;
   }
@@ -2246,6 +2286,12 @@ table.data-table tbody tr.ok td { color: var(--text); }
       if (state.selected && state.records.has(state.selected)) openRecords(state.selected);
     });
     $('#btnRecordsRefresh').addEventListener('click', () => {
+      if (state.logKey) openRecords(state.logKey);
+    });
+    $('#recordsDayTabs').addEventListener('click', e => {
+      const btn = e.target.closest('[data-day]');
+      if (!btn || btn.dataset.day === state.logDay) return;
+      state.logDay = btn.dataset.day;
       if (state.logKey) openRecords(state.logKey);
     });
     $('#btnTasks').addEventListener('click', openTasks);
