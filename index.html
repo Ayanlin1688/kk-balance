@@ -586,6 +586,14 @@ table.data-table tbody tr.ok td { color: var(--text); }
   #taskTable tr.task-reason-row td { display: block !important; }
 }
 
+
+/* 成功筛选页不显示费用，避免与「全部」的退款冲抵口径不一致 */
+#recordsTable.hide-fee th:nth-child(6),
+#recordsTable.hide-fee td:nth-child(6) { display: none; }
+@media (max-width: 760px) {
+  #recordsTable.hide-fee td:nth-child(6) { display: none !important; }
+}
+
 </style>
 </head>
 <body>
@@ -1542,6 +1550,7 @@ table.data-table tbody tr.ok td { color: var(--text); }
 
   function renderRecords() {
     const data = filteredLogs();
+    $('#recordsTable').classList.toggle('hide-fee', state.logMode === 'ok');
     const total = data.length;
     const pages = Math.max(1, Math.ceil(total / CFG.pageSize));
     state.logPage = Math.max(0, Math.min(state.logPage, pages - 1));
@@ -1586,7 +1595,7 @@ table.data-table tbody tr.ok td { color: var(--text); }
     if (state.logMode === 'all') {
       summary = `今日 00:00 起：成功 ${okRows.length} · 失败 ${failRows.length} · 退款 ${refundRows.length} · 正常价合计 ¥${fmtMoney(net)}（按对外正常价，退款已冲抵）${warn}`;
     } else if (state.logMode === 'ok') {
-      summary = `今日 00:00 起成功 ${okRows.length} 条 · 正常价合计 ¥${fmtMoney(okTotal)}（含退款记录冲抵前）${warn}`;
+      summary = `今日 00:00 起成功 ${okRows.length} 条（含退款记录冲抵前，金额请看「全部」）${warn}`;
     } else if (state.logMode === 'fail') {
       summary = `今日 00:00 起失败 ${failRows.length} 条（不计入合计）${warn}`;
     } else {
