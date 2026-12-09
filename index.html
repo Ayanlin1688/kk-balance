@@ -651,7 +651,7 @@ table.data-table tbody tr.ok td { color: var(--text); }
       <div class="balance">
         <div id="balance" class="balance-value">—</div>
         <div id="balanceMeta" class="muted small"></div>
-        <div id="usageLine" class="muted small">近 1 小时消耗：采样中</div>
+        <div id="usageLine" class="muted small">消耗采样中（保持页面打开会自动记录）</div>
       </div>
       <div id="statusBadge" class="status-badge">—</div>
     </div>
@@ -941,6 +941,13 @@ table.data-table tbody tr.ok td { color: var(--text); }
       { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
     ));
   }
+  function fmtSpan(seconds) {
+    const sec = Math.max(0, Number(seconds) || 0);
+    if (sec < 3600) return `近 ${Math.max(1, Math.round(sec / 60))} 分钟`;
+    if (sec < 86400) return `近 ${(sec / 3600).toFixed(1)} 小时`;
+    return `近 ${(sec / 86400).toFixed(1)} 天`;
+  }
+
   function fmtHours(hours) {
     if (!hours || hours <= 0) return '-';
     if (hours >= 48) return `${Math.round(hours / 24)} 天`;
@@ -1176,16 +1183,15 @@ table.data-table tbody tr.ok td { color: var(--text); }
     let label;
     if (past.length) {
       base = past[past.length - 1];
-      label = '近 1 小时';
     } else {
       const recent = points.filter(p => p[0] <= nowSec - 300);
       if (!recent.length) return null;
       base = recent[0];
       const span0 = nowSec - base[0];
       if (span0 < 300) return null;
-      label = `近 ${Math.round(span0 / 60)} 分钟`;
     }
-    const span = nowSec - base[0];
+    const span = Math.max(1, nowSec - base[0]);
+    label = fmtSpan(span);
     const spent = Math.max(0, Number(base[1]) - Number(currentQuota));
     return { label, span, base, spent, hourly: spent / span * 3600 };
   }
@@ -1218,7 +1224,7 @@ table.data-table tbody tr.ok td { color: var(--text); }
       title.textContent = '选择一条记录查看';
       bal.textContent = '—'; bal.style.color = '';
       meta.textContent = ''; badge.textContent = '—'; badge.className = 'status-badge';
-      usage.textContent = '近 1 小时消耗：采样中';
+      usage.textContent = '消耗采样中（保持页面打开会自动记录）';
       $('#btnRecords').disabled = true; $('#btnCopy').disabled = true;
       return;
     }
@@ -1243,7 +1249,7 @@ table.data-table tbody tr.ok td { color: var(--text); }
     const entry = state.history.keys[fp];
     const analysis = entry ? analyzePoints(entry.points || [], state.records.get(key).available, Date.now() / 1000) : null;
     if (!analysis) {
-      usage.textContent = '近 1 小时消耗：采样中（保持页面打开会自动记录）';
+      usage.textContent = '消耗采样中（保持页面打开会自动记录）';
     } else {
       const hourlyYuan = toYuan(analysis.hourly);
       const spentYuan = toYuan(analysis.spent);
@@ -1358,7 +1364,7 @@ table.data-table tbody tr.ok td { color: var(--text); }
     const list = $('#alertList');
     list.innerHTML = alerts.slice(0, 5).map(a => {
       const parts = [];
-      if (a.hasAnalysis) parts.push(`近 1 小时消耗约 ¥${fmtMoney(a.hourlyYuan)}`);
+      if (a.hasAnalysis) parts.push(`按近期采样约 ¥${fmtMoney(a.hourlyYuan)}/小时`);
       parts.push(`当前剩余 ¥${fmtMoney(a.remainYuan)}`);
       if (a.hoursLeft) parts.push(`预计可用 ${fmtHours(a.hoursLeft)}`);
       if (a.low) parts.push(`低于提醒线 ¥${fmtMoney(CFG.alert.lowYuan)}`);
@@ -1493,7 +1499,8 @@ table.data-table tbody tr.ok td { color: var(--text); }
       const { matchedCharges, matchedRefunds, unmatched } = pairRefunds(all);
       state.logAll = all;
       state.logMatchedRefunds = matchedRefunds;
-      state.logRows = all.filter(r => !matchedCharges.has(r));
+      // 成功和退款都保留，表格里的金额相加才能和汇总对得上
+      state.logRows = all;
       state.logTruncated = rows.length >= 1000 && rows.every(r => Number(r.created_at || 0) >= cutoff);
       state.logUnmatched = unmatched;
       renderRecords();
@@ -1546,19 +1553,18 @@ table.data-table tbody tr.ok td { color: var(--text); }
     const refundRows = state.logRows.filter(r => logKind(r) === 'refund');
     const okTotal = okRows.reduce((s, r) => s + officialPriceYuan(r), 0);
     const refundTotal = refundRows.reduce((s, r) => s + officialPriceYuan(r), 0);
-    const unmatchedTotal = (state.logUnmatched || []).reduce((s, r) => s + officialPriceYuan(r), 0);
-    const net = okTotal - unmatchedTotal;
+    const net = okTotal - refundTotal;
     const matchedCount = refundRows.filter(r => state.logMatchedRefunds.has(r)).length;
     const warn = state.logTruncated ? ' ⚠ 24 小时内超过 1000 条，合计可能不完整' : '';
     let summary = '';
     if (state.logMode === 'all') {
-      summary = `近 ${CFG.logHours} 小时：成功 ${okRows.length} · 失败 ${failRows.length} · 退款 ${refundRows.length} · 实际消耗 ¥${fmtMoney(net)}（退款已冲抵）${warn}`;
+      summary = `近 ${CFG.logHours} 小时：成功 ${okRows.length} · 失败 ${failRows.length} · 退款 ${refundRows.length} · 正常价合计 ¥${fmtMoney(net)}（按对外正常价，退款已冲抵）${warn}`;
     } else if (state.logMode === 'ok') {
-      summary = `近 ${CFG.logHours} 小时成功 ${okRows.length} 条 · 实际消耗 ¥${fmtMoney(net)}${warn}`;
+      summary = `近 ${CFG.logHours} 小时成功 ${okRows.length} 条 · 正常价合计 ¥${fmtMoney(okTotal)}（含退款记录冲抵前）${warn}`;
     } else if (state.logMode === 'fail') {
       summary = `近 ${CFG.logHours} 小时失败 ${failRows.length} 条（不计入合计）${warn}`;
     } else {
-      summary = `近 ${CFG.logHours} 小时退款 ${refundRows.length} 条 · 合计 −¥${fmtMoney(refundTotal)}（其中 ${matchedCount} 条已冲抵成功记录）${warn}`;
+      summary = `近 ${CFG.logHours} 小时退款 ${refundRows.length} 条 · 正常价 −¥${fmtMoney(refundTotal)}（其中 ${matchedCount} 条已冲抵成功记录）${warn}`;
     }
     $('#recordsSummary').textContent = summary;
     $('#recordsPage').textContent = `第 ${state.logPage + 1}/${pages} 页 · 每页 ${CFG.pageSize} 条`;
