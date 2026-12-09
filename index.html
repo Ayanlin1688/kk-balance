@@ -843,7 +843,7 @@ table.data-table tbody tr.ok td { color: var(--text); }
     </div>
     <div class="help-body">
       <p><b>1. 填密钥</b>：粘贴 API 密钥（每行一个），点「开始查询」。密钥只在本机使用。</p>
-      <p><b>2. 使用记录</b>：选中密钥后点「使用记录」，看近 24 小时的成功/失败/退款记录，费用按官方价格表、1:10 换算人民币。</p>
+      <p><b>2. 使用记录</b>：选中密钥后点「使用记录」，看今日 00:00 起（本地时间）的成功/失败/退款记录，费用按官方价格表、1:10 换算人民币。</p>
       <p><b>3. 视频日志</b>：使用记录里点「视频日志」，只看视频模型任务；耗时/进度从任务接口同步。</p>
       <p><b>4. 跨域要求</b>：浏览器直连中转站需要站点允许跨域（CORS）。若提示「Failed to fetch / 跨域失败」，请按 README 给站点加 CORS 头（三个接口都要）。</p>
       <p><b>5. 安装到桌面/主屏幕</b>：用 HTTPS 打开后，Chrome 菜单选「安装」，Safari 选「添加到主屏幕」。</p>
@@ -1476,6 +1476,30 @@ table.data-table tbody tr.ok td { color: var(--text); }
   }
 
   /* ---------------- 使用记录 ---------------- */
+  async function fetchLogsSince(key, cutoff) {
+    const all = [];
+    const seen = new Set();
+    let truncated = false;
+    for (let page = 0; page < 10; page++) {
+      const payload = await apiGet(`/api/log/token?p=${page}&page_size=1000`, key, 90000);
+      const rows = Array.isArray(payload.data) ? payload.data : [];
+      let added = 0;
+      for (const r of rows) {
+        const id = String(r.id ?? r.request_id ?? '');
+        if (id && seen.has(id)) continue;
+        if (id) seen.add(id);
+        all.push(r);
+        added++;
+      }
+      // 不足一页，或已经拉到今天 0 点之前，停止
+      if (rows.length < 1000) break;
+      const oldest = Math.min(...rows.map(r => Number(r.created_at || 0)));
+      if (oldest < cutoff) break;
+      if (page === 9 && added > 0) truncated = true;
+    }
+    return { rows: all, truncated };
+  }
+
   async function openRecords(key) {
     state.logKey = key;
     state.logMode = 'all';
@@ -1485,15 +1509,17 @@ table.data-table tbody tr.ok td { color: var(--text); }
     state.logMatchedRefunds = new Set();
     state.taskDetails = new Map();
     const name = (state.views.get(key) || {}).name || maskKey(key);
-    $('#recordsSub').textContent = `${name} · ${maskKey(key)} · 近 ${CFG.logHours} 小时`;
+    $('#recordsSub').textContent = `${name} · ${maskKey(key)} · 今日 00:00 起`;
     $('#recordsSummary').textContent = '正在加载…';
     $('#recordsTable tbody').innerHTML = '';
     $('#recordsDetail').textContent = '';
     show($('#recordsModal'));
     try {
-      const payload = await apiGet('/api/log/token?p=0&page_size=1000', key, 90000);
-      const rows = Array.isArray(payload.data) ? payload.data : [];
-      const cutoff = Date.now() / 1000 - CFG.logHours * 3600;
+      const start = new Date();
+      start.setHours(0, 0, 0, 0);
+      const cutoff = start.getTime() / 1000;
+      const fetched = await fetchLogsSince(key, cutoff);
+      const rows = fetched.rows;
       const recent = rows.filter(r => logKind(r) !== 'other' && Number(r.created_at || 0) >= cutoff);
       const all = recent.slice().sort((a, b) => Number(b.created_at || 0) - Number(a.created_at || 0));
       const { matchedCharges, matchedRefunds, unmatched } = pairRefunds(all);
@@ -1501,7 +1527,7 @@ table.data-table tbody tr.ok td { color: var(--text); }
       state.logMatchedRefunds = matchedRefunds;
       // 成功和退款都保留，表格里的金额相加才能和汇总对得上
       state.logRows = all;
-      state.logTruncated = rows.length >= 1000 && rows.every(r => Number(r.created_at || 0) >= cutoff);
+      state.logTruncated = fetched.truncated;
       state.logUnmatched = unmatched;
       renderRecords();
     } catch (e) {
@@ -1555,16 +1581,16 @@ table.data-table tbody tr.ok td { color: var(--text); }
     const refundTotal = refundRows.reduce((s, r) => s + officialPriceYuan(r), 0);
     const net = okTotal - refundTotal;
     const matchedCount = refundRows.filter(r => state.logMatchedRefunds.has(r)).length;
-    const warn = state.logTruncated ? ' ⚠ 24 小时内超过 1000 条，合计可能不完整' : '';
+    const warn = state.logTruncated ? ' ⚠ 今日记录超过 10000 条，合计可能不完整' : '';
     let summary = '';
     if (state.logMode === 'all') {
-      summary = `近 ${CFG.logHours} 小时：成功 ${okRows.length} · 失败 ${failRows.length} · 退款 ${refundRows.length} · 正常价合计 ¥${fmtMoney(net)}（按对外正常价，退款已冲抵）${warn}`;
+      summary = `今日 00:00 起：成功 ${okRows.length} · 失败 ${failRows.length} · 退款 ${refundRows.length} · 正常价合计 ¥${fmtMoney(net)}（按对外正常价，退款已冲抵）${warn}`;
     } else if (state.logMode === 'ok') {
-      summary = `近 ${CFG.logHours} 小时成功 ${okRows.length} 条 · 正常价合计 ¥${fmtMoney(okTotal)}（含退款记录冲抵前）${warn}`;
+      summary = `今日 00:00 起成功 ${okRows.length} 条 · 正常价合计 ¥${fmtMoney(okTotal)}（含退款记录冲抵前）${warn}`;
     } else if (state.logMode === 'fail') {
-      summary = `近 ${CFG.logHours} 小时失败 ${failRows.length} 条（不计入合计）${warn}`;
+      summary = `今日 00:00 起失败 ${failRows.length} 条（不计入合计）${warn}`;
     } else {
-      summary = `近 ${CFG.logHours} 小时退款 ${refundRows.length} 条 · 正常价 −¥${fmtMoney(refundTotal)}（其中 ${matchedCount} 条已冲抵成功记录）${warn}`;
+      summary = `今日 00:00 起退款 ${refundRows.length} 条 · 正常价 −¥${fmtMoney(refundTotal)}（其中 ${matchedCount} 条已冲抵成功记录）${warn}`;
     }
     $('#recordsSummary').textContent = summary;
     $('#recordsPage').textContent = `第 ${state.logPage + 1}/${pages} 页 · 每页 ${CFG.pageSize} 条`;
