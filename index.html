@@ -612,6 +612,15 @@ table.data-table tbody tr.ok td { color: var(--text); }
   #recordsTable tr.empty-row td { display: block !important; text-align: center; }
 }
 
+
+.fail-badge, .refund-badge {
+  display: inline-block; margin-left: 5px; padding: 0 5px;
+  border-radius: 5px; font-size: 10.5px; line-height: 17px;
+  vertical-align: 1px;
+}
+.fail-badge { color: #b91c1c; background: #fee2e2; }
+.refund-badge { color: #b45309; background: #fef3c7; }
+
 </style>
 </head>
 <body>
@@ -1735,10 +1744,12 @@ table.data-table tbody tr.ok td { color: var(--text); }
         ? `${r.prompt_tokens || 0} / ${r.completion_tokens || 0}` : '-';
       const kind = logKind(r);
       const cls = kind === 'fail' ? 'fail' : kind === 'refund' ? 'refund' : 'ok';
+      const stateBadge = kind === 'fail' ? '<span class="fail-badge">失败</span>'
+        : kind === 'refund' ? '<span class="refund-badge">退款</span>' : '';
       return `<tr data-idx="${i}" class="${cls}">
         <td data-label="时间">${fmtTime(r.created_at, true)}</td>
         <td data-label="令牌" title="${escapeHtml(r.token_name || '')}">${escapeHtml(r.token_name || '-')}</td>
-        <td data-label="模型" title="${escapeHtml(r.model_name || '')}">${escapeHtml(r.model_name || '-')}</td>
+        <td data-label="模型" title="${escapeHtml(r.model_name || '')}">${escapeHtml(r.model_name || '-')}${stateBadge}</td>
         <td data-label="Token" class="num">${escapeHtml(tokens)}</td>
         <td data-label="费用（¥）" class="num">${generalFeeText(r)}</td>
         <td data-label="耗时" class="num">${r.use_time !== undefined && r.use_time !== null ? `${escapeHtml(String(r.use_time))}s` : '-'}</td>
@@ -1873,17 +1884,19 @@ table.data-table tbody tr.ok td { color: var(--text); }
 
   function buildTasks(rows) {
     const map = new Map();
-    rows.forEach(r => {
+    rows.forEach((r, rowIndex) => {
       const tid = taskIdOf(r);
       const model = r.model_name || '';
-      if (!tid || !isVideoTask(r, parseOther(r))) return;
+      if (!isVideoTask(r, parseOther(r))) return;
+      // 失败任务经常没有 task_id，也要单独进入视频日志
+      const key = tid || `log:${r.id ?? r.request_id ?? `${r.created_at || 0}:${rowIndex}`}`;
       const o = parseOther(r);
       const info = videoTaskInfo(r);
       const kind = logKind(r);
       const perSecond = isPerSecondRow(r, o);
       const logSeconds = perSecond ? (Number(o.seconds) || info.seconds || inferPerSecondCount(r)) : 0;
-      const e = map.get(tid) || {
-        task: tid, model, time: Number(r.created_at || 0), seconds: null,
+      const e = map.get(key) || {
+        task: tid || '', model, time: Number(r.created_at || 0), seconds: null,
         hasOk: false, hasFail: false, hasRefund: false, charge: 0, refund: 0,
         reason: '', normal: 0, detail: null, detailError: '',
         summaryLoaded: false, summaryLoading: false, fullLoaded: false, fullLoading: false,
@@ -1911,7 +1924,7 @@ table.data-table tbody tr.ok td { color: var(--text); }
         e.normal = Math.max(e.normal, normalPriceYuan(r, e.seconds || logSeconds));
         if (o.reason && !e.reason) e.reason = String(o.reason);
       }
-      map.set(tid, e);
+      map.set(key, e);
     });
     return Array.from(map.values()).map(e => {
       if (e.hasFail || (e.hasRefund && e.reason)) { e.status = '失败'; }
@@ -1950,7 +1963,7 @@ table.data-table tbody tr.ok td { color: var(--text); }
         : t.status === '进行中' ? '-' : '¥0.000';
       return `<tr data-idx="${i}" class="${cls}">
         <td data-label="提交时间">${fmtTime(t.submitTime || t.time, true)}</td>
-        <td data-label="任务 ID" title="${escapeHtml(t.task)}">${escapeHtml(t.task)}</td>
+        <td data-label="任务 ID" title="${escapeHtml(t.task || '')}">${escapeHtml(t.task || '-')}</td>
         <td data-label="模型" title="${escapeHtml(t.model)}">${escapeHtml(t.model)}</td>
         <td data-label="耗时" class="num">${fmtDuration(t.duration)}</td>
         <td data-label="状态">${t.status}</td>
@@ -2074,7 +2087,7 @@ table.data-table tbody tr.ok td { color: var(--text); }
       ? `<a href="${escapeHtml(t.videoUrl)}" target="_blank" rel="noopener noreferrer">点击预览视频</a>`
       : (t.fullLoading ? '加载中…' : '-');
     return [
-      ['任务 ID', escapeHtml(t.task)],
+      ['任务 ID', escapeHtml(t.task || '-')],
       ['状态', escapeHtml(t.status)],
       ['平台', escapeHtml(t.platform || '-')],
       ['操作', escapeHtml(action)],
