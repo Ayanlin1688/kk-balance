@@ -1013,10 +1013,12 @@ table.data-table tbody tr.ok td { color: var(--text); }
     logMatchedRefunds: new Set(),
     logMode: 'all',
     logDay: 'today',
+    logCache: new Map(),
     logPage: 0,
     logTruncated: false,
     logKey: null,
     tasks: [],
+    taskCache: new Map(),
     lastQueryAt: 0,
     pendingOpen: params.get('open') || '',
   };
@@ -1545,7 +1547,7 @@ table.data-table tbody tr.ok td { color: var(--text); }
     return state.logDay === 'yesterday' ? '昨日全天' : '今日 00:00 起';
   }
 
-  async function openRecords(key) {
+  async function openRecords(key, force = false) {
     if (state.logKey && state.logKey !== key) state.logDay = 'today';
     state.logKey = key;
     state.logMode = 'all';
@@ -1560,6 +1562,22 @@ table.data-table tbody tr.ok td { color: var(--text); }
     $('#recordsTable tbody').innerHTML = '';
     $('#recordsDetail').textContent = '';
     show($('#recordsModal'));
+    const useRows = (all, truncated) => {
+      const { matchedRefunds, unmatched } = pairRefunds(all);
+      state.logAll = all;
+      state.logMatchedRefunds = matchedRefunds;
+      // 成功和退款都保留，表格里的金额相加才能和汇总对得上
+      state.logRows = all;
+      state.logTruncated = truncated;
+      state.logUnmatched = unmatched;
+      renderRecords();
+    };
+    const cacheKey = `${key}:${state.logDay}`;
+    const cached = !force ? state.logCache.get(cacheKey) : null;
+    if (cached && Date.now() - cached.ts < 60000) {
+      useRows(cached.rows, cached.truncated);
+      return;
+    }
     try {
       const todayStart = new Date();
       todayStart.setHours(0, 0, 0, 0);
@@ -1573,14 +1591,8 @@ table.data-table tbody tr.ok td { color: var(--text); }
         && Number(r.created_at || 0) >= cutoff
         && Number(r.created_at || 0) < end);
       const all = recent.slice().sort((a, b) => Number(b.created_at || 0) - Number(a.created_at || 0));
-      const { matchedCharges, matchedRefunds, unmatched } = pairRefunds(all);
-      state.logAll = all;
-      state.logMatchedRefunds = matchedRefunds;
-      // 成功和退款都保留，表格里的金额相加才能和汇总对得上
-      state.logRows = all;
-      state.logTruncated = fetched.truncated;
-      state.logUnmatched = unmatched;
-      renderRecords();
+      state.logCache.set(cacheKey, { rows: all, truncated: fetched.truncated, ts: Date.now() });
+      useRows(all, fetched.truncated);
     } catch (e) {
       $('#recordsSummary').textContent = '加载失败：' + e.message;
     }
@@ -1933,6 +1945,13 @@ table.data-table tbody tr.ok td { color: var(--text); }
       if (!e.normal) e.normal = e.charge || e.refund;
       e.amount = e.status === '成功' ? e.normal : 0;
       e.submitTime = e.time;
+      // 失败/无任务号：详情只展示日志已有字段，不请求任务接口
+      if (!e.task || e.status !== '成功') {
+        e.summaryLoaded = true;
+        e.fullLoaded = true;
+      }
+      const cached = e.task && state.taskCache.get(e.task);
+      if (cached) Object.assign(e, cached, { summaryLoading: false, fullLoading: false });
       return e;
     }).sort((a, b) => b.time - a.time);
   }
@@ -1992,6 +2011,7 @@ table.data-table tbody tr.ok td { color: var(--text); }
       t.videoUrl = (state.site || '') + '/video-cache/' + encodeURIComponent(t.task) + '.mp4';
     }
     t.summaryLoaded = true;
+    cacheTask(t);
   }
 
   function applyTaskFull(t, d) {
@@ -2015,6 +2035,20 @@ table.data-table tbody tr.ok td { color: var(--text); }
     const rawUrl = d.result_url || (d.data && (d.data.video_url || d.data.url)) || '';
     if (!t.videoUrl && rawUrl && /^https?:\/\//i.test(String(rawUrl))) t.videoUrl = String(rawUrl);
     t.fullLoaded = true;
+    cacheTask(t);
+  }
+
+  function cacheTask(t) {
+    if (!t || !t.task) return;
+    state.taskCache.set(t.task, {
+      status: t.status, progress: t.progress, platform: t.platform,
+      submitTime: t.submitTime, finishTime: t.finishTime, startTime: t.startTime,
+      duration: t.duration, videoUrl: t.videoUrl, failReason: t.failReason,
+      seconds: t.seconds, normal: t.normal, model: t.model, action: t.action,
+      modelPrice: t.modelPrice, billingMode: t.billingMode,
+      summaryLoaded: t.summaryLoaded, fullLoaded: t.fullLoaded,
+      summaryLoading: false, fullLoading: false,
+    });
   }
 
   async function fetchTaskSummary(taskId) {
@@ -2031,7 +2065,7 @@ table.data-table tbody tr.ok td { color: var(--text); }
   }
 
   async function hydrateTaskDetails() {
-    const pending = state.tasks.filter(t => !t.summaryLoaded && !t.summaryLoading);
+    const pending = state.tasks.filter(t => t.task && t.status === '成功' && !t.summaryLoaded && !t.summaryLoading);
     const total = pending.length;
     if (!total) { updateTaskSub(0, 0); return; }
     let cursor = 0;
@@ -2045,6 +2079,8 @@ table.data-table tbody tr.ok td { color: var(--text); }
           applyTaskSummary(t, d);
         } catch (e) {
           t.detailError = e.message || '详情加载失败';
+          t.summaryLoaded = true;
+          t.fullLoaded = true;
         }
         t.summaryLoading = false;
         done++;
@@ -2058,7 +2094,7 @@ table.data-table tbody tr.ok td { color: var(--text); }
         }
       }
     };
-    await Promise.all(Array.from({ length: 8 }, worker));
+    await Promise.all(Array.from({ length: 4 }, worker));
     renderTaskTable();
     updateTaskSub(total, total);
   }
@@ -2068,7 +2104,10 @@ table.data-table tbody tr.ok td { color: var(--text); }
     renderTaskTable();
     updateTaskSub(0, 0);
     show($('#taskModal'));
-    hydrateTaskDetails();
+    // 先把弹窗和表格交给用户，再在后台补任务详情，避免点击被请求队列拖慢
+    setTimeout(() => {
+      if (!$('#taskModal').classList.contains('hidden')) hydrateTaskDetails();
+    }, 400);
   }
 
   function taskAmountText(t) {
@@ -2099,7 +2138,7 @@ table.data-table tbody tr.ok td { color: var(--text); }
       ['耗时', escapeHtml(duration)],
       ['秒数', t.seconds !== null ? `${t.seconds}s` : '-'],
       ['金额', escapeHtml(taskAmountText(t))],
-      ['失败原因', escapeHtml(t.failReason || (t.status === '成功' ? '—' : '-'))],
+      ['失败原因', escapeHtml(t.failReason || t.reason || (t.status === '成功' ? '—' : '-'))],
       ['制品', video],
     ];
   }
@@ -2299,7 +2338,7 @@ table.data-table tbody tr.ok td { color: var(--text); }
       if (state.selected && state.records.has(state.selected)) openRecords(state.selected);
     });
     $('#btnRecordsRefresh').addEventListener('click', () => {
-      if (state.logKey) openRecords(state.logKey);
+      if (state.logKey) openRecords(state.logKey, true);
     });
     $('#recordsDayTabs').addEventListener('click', e => {
       const btn = e.target.closest('[data-day]');
