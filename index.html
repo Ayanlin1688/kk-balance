@@ -2067,8 +2067,9 @@ table.data-table tbody tr.ok td { color: var(--text); }
     return null;
   }
 
-  async function hydrateTaskDetails() {
-    const pending = state.tasks.filter(t => t.task && t.status === '成功' && !t.summaryLoaded && !t.summaryLoading);
+  async function hydrateTaskDetails(targets = null) {
+    const base = targets || state.tasks;
+    const pending = base.filter(t => t.task && t.status === '成功' && !t.summaryLoaded && !t.summaryLoading);
     const total = pending.length;
     if (!total) { updateTaskSub(0, 0); return; }
     let cursor = 0;
@@ -2102,13 +2103,36 @@ table.data-table tbody tr.ok td { color: var(--text); }
     updateTaskSub(total, total);
   }
 
+  function visibleTaskTargets() {
+    const wrap = $('#taskModal .table-wrap');
+    if (!wrap) return [];
+    const box = wrap.getBoundingClientRect();
+    return [...wrap.querySelectorAll('tbody tr[data-idx]')]
+      .filter(tr => {
+        const r = tr.getBoundingClientRect();
+        return r.bottom >= box.top && r.top <= box.bottom;
+      })
+      .map(tr => state.tasks[Number(tr.dataset.idx)])
+      .filter(t => t && t.task && t.status === '成功' && !t.summaryLoaded && !t.summaryLoading);
+  }
+
+  let visibleHydrateTimer = null;
+  function scheduleVisibleHydration() {
+    clearTimeout(visibleHydrateTimer);
+    visibleHydrateTimer = setTimeout(() => {
+      if ($('#taskModal').classList.contains('hidden')) return;
+      hydrateTaskDetails(visibleTaskTargets());
+    }, 250);
+  }
+
   function openTasks() {
     state.tasks = buildTasks(state.logAll);
     renderTaskTable();
     updateTaskSub(0, 0);
     show($('#taskModal'));
-    // 不自动批量请求任务详情：打开日志时保持可点击、可关闭；
-    // 只有点开某个任务详情时才请求该任务，避免 20+ 个请求把页面拖卡。
+    // 只同步当前可见行的任务详情，滚动时再补下一屏；
+    // 避免打开视频日志时一次性打 20+ 个任务接口把页面拖卡。
+    scheduleVisibleHydration();
   }
 
   function taskAmountText(t) {
@@ -2364,6 +2388,7 @@ table.data-table tbody tr.ok td { color: var(--text); }
       state.logPage = 0;
       renderRecords();
     });
+    $('#taskModal .table-wrap').addEventListener('scroll', scheduleVisibleHydration, { passive: true });
     $('#taskTable').addEventListener('click', e => {
       const video = e.target.closest('a[target="_blank"]');
       if (video) return;
