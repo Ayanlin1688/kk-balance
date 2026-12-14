@@ -1544,7 +1544,35 @@ table.data-table tbody tr.ok td { color: var(--text); }
   }
 
   /* ---------------- 使用记录 ---------------- */
+  async function fetchFullLogsFromWorker(key, cutoff, end) {
+    if (!USE_PROXY) return null;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 45000);
+    try {
+      const qs = new URLSearchParams({
+        start_timestamp: String(Math.floor(cutoff)),
+        end_timestamp: String(Number.isFinite(end) ? Math.floor(end) : Math.floor(Date.now() / 1000)),
+      });
+      const res = await fetch('/api/kk-full-log?' + qs.toString(), {
+        headers: { Authorization: 'Bearer ' + key },
+        signal: ctrl.signal,
+        cache: 'no-store',
+      });
+      if (!res.ok) return null;
+      const payload = await res.json();
+      if (!payload || !payload.success || !Array.isArray(payload.data)) return null;
+      return payload.data;
+    } catch (e) {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async function fetchLogsSince(key, cutoff, end = Infinity) {
+    // Worker 端使用账号级访问令牌拉全量 24h；GitHub Pages 直连模式自动回退到最近 1000 条
+    const full = await fetchFullLogsFromWorker(key, cutoff, end);
+    if (full && full.length) return { rows: full, truncated: false };
     const all = [];
     const seen = new Set();
     let truncated = false;
