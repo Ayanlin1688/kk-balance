@@ -630,6 +630,18 @@ table.data-table tbody tr.ok td { color: var(--text); }
   white-space: nowrap;
 }
 
+
+.log-cny { color: var(--muted); font-size: 11px; margin-left: 4px; }
+.log-rules { display: grid; gap: 6px; }
+.log-rule {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  font-size: 12px; color: var(--muted); background: #f8fafc;
+  border: 1px solid var(--border); border-radius: 7px; padding: 6px 9px;
+}
+.log-rule-cond { overflow-wrap: anywhere; }
+.log-rule-mult { flex: 0 0 auto; color: #64748b; font-variant-numeric: tabular-nums; }
+.log-rule-mult.matched { color: #15803d; font-weight: 600; }
+
 </style>
 </head>
 <body>
@@ -1714,11 +1726,10 @@ table.data-table tbody tr.ok td { color: var(--text); }
     const refundTotal = refundRows.reduce((s, r) => s + officialPriceYuan(r), 0);
     const net = okTotal - refundTotal;
     const matchedCount = refundRows.filter(r => state.logMatchedRefunds.has(r)).length;
-    const gptCache = gptCacheStats(okRows);
-    const cacheText = gptCache.rate !== null ? ` · GPT 缓存率 ${gptCache.rate.toFixed(2)}% · 缓存 ${Number(gptCache.cache).toLocaleString('zh-CN')}/${Number(gptCache.prompt).toLocaleString('zh-CN')}` : '';
     const warn = state.logTruncated ? ' ⚠ 上游接口只返回最近 1000 条，不是完整 24 小时' : '';
     const scope = state.logTruncated ? `最近 ${state.logRows.length} 条` : logDayLabel();
     let summary = '';
+    const cacheText = '';
     if (state.logMode === 'all') {
       summary = `${scope}：成功 ${okRows.length} · 失败 ${failRows.length} · 退款 ${refundRows.length} · 合计 ¥${fmtMoney(net)}${cacheText}（失败/退款已冲抵）${warn}`;
     } else if (state.logMode === 'ok') {
@@ -1850,64 +1861,125 @@ table.data-table tbody tr.ok td { color: var(--text); }
     return `<dt>${escapeHtml(label)}</dt><dd>${value}</dd>`;
   }
 
+  function logSection(title, body) {
+    return `<div class="log-section"><h4>${escapeHtml(title)}</h4>${body}</div>`;
+  }
+
+  function fmtUsd(value) {
+    const n = Number(value || 0);
+    return n.toFixed(6).replace(/0+$/, '').replace(/\.$/, '');
+  }
+
+  function logUsd(value) {
+    return `$${fmtUsd(value)}`;
+  }
+
+  function textUnitPrices(o) {
+    let expr = '';
+    if (o && o.expr_b64) {
+      try { expr = atob(o.expr_b64); } catch (e) { expr = ''; }
+    }
+    if (!expr && o && o.billing_expr) expr = String(o.billing_expr);
+    const m = expr.match(/p\s*\*\s*([0-9.]+)[\s\S]*?c\s*\*\s*([0-9.]+)[\s\S]*?cr\s*\*\s*([0-9.]+)/);
+    if (!m) return null;
+    return { input: Number(m[1]), output: Number(m[2]), cache: Number(m[3]) };
+  }
+
   function showLogDetail(rowOrIdx) {
     const row = (typeof rowOrIdx === 'number') ? (state.generalRows || [])[rowOrIdx] : rowOrIdx;
     if (!row) return;
     const o = parseOther(row);
     const kind = logKind(row);
     const statusText = kind === 'fail' ? '错误' : kind === 'refund' ? '退款' : '消耗';
-    const mode = BILLING_LABELS[o.billing_mode] || o.billing_mode || '-';
-    const priceYuan = Number(o.model_price) > 0 ? Number(o.model_price) * CFG.yuanPerUsd : null;
+    const type = isVideoTask(row, o) ? 'video' : (isImageLog(row, o) ? 'image' : 'text');
+    const mode = BILLING_LABELS[o.billing_mode] || o.billing_mode || '';
     const groupRatio = Number(o.group_ratio || 1) || 1;
-    const totalYuan = Math.abs(logPriceYuan(row));
-    const images = Array.isArray(o.image_cache_urls) ? o.image_cache_urls.filter(Boolean) : [];
-    const expires = Number(o.image_cache_expires_at || 0);
-    const expiresText = expires ? fmtTime(expires, true) : '-';
+    const usd = Math.abs(Number(row.quota || 0)) / quotaPerUnit();
+    const cny = usd * CFG.yuanPerUsd;
+    const amount = `${logUsd(usd)} <span class="log-cny">≈¥${fmtMoney(cny)}</span>`;
+    const useTime = row.use_time !== undefined && row.use_time !== null ? `${Number(row.use_time)}s` : '-';
 
-    const fields = [
-      ['请求 ID', escapeHtml(row.request_id || '-')],
-      ['令牌', escapeHtml(row.token_name || '-')],
-      ['分组', escapeHtml(row.group || '-')],
-      ['IP 地址', escapeHtml(row.ip || '-')],
-      ['响应时间', row.use_time !== undefined && row.use_time !== null ? `${escapeHtml(String(row.use_time))}s` : '-'],
-      ['状态', escapeHtml(statusText)],
-    ];
+    const top = [];
+    top.push(['请求 ID', escapeHtml(row.request_id || '-')]);
+    top.push(['令牌', escapeHtml(row.token_name || '-')]);
+    top.push(['分组', escapeHtml(row.group || '-')]);
+    if (type === 'text') {
+      top.push(['响应时间', escapeHtml(useTime)]);
+      top.push(['推理强度', escapeHtml(o.reasoning_effort || o.reasoning || '-')]);
+    } else {
+      top.push(['IP 地址', escapeHtml(row.ip || '-')]);
+      if (type === 'image') top.push(['响应时间', escapeHtml(useTime)]);
+    }
 
-    const cache = cacheInfo(row);
-    const tokenPart = `<div class="log-section"><h4>Token 明细</h4><dl class="kv">
-      ${logDetailField('输入 Token', escapeHtml(String(row.prompt_tokens || 0)))}
-      ${logDetailField('输出 Token', escapeHtml(String(row.completion_tokens || 0)))}
-      ${cache ? logDetailField('缓存读取', `${Number(cache.cache).toLocaleString('zh-CN')} · ${cache.rate.toFixed(2)}%`) : ''}
-    </dl></div>`;
+    const tokenPairs = [];
+    if (type === 'text' || type === 'image') {
+      tokenPairs.push(['输入 Token', String(row.prompt_tokens || 0)]);
+      tokenPairs.push(['输出 Token', String(row.completion_tokens || 0)]);
+      if (type === 'image') tokenPairs.push(['图像 Token', String(o.image_output || 0)]);
+      else if (Number(o.cache_tokens || 0) > 0) {
+        tokenPairs.push(['缓存读取', `${Number(o.cache_tokens).toLocaleString('zh-CN')} · ${(Number(o.cache_tokens) / Math.max(1, Number(row.prompt_tokens || 0)) * 100).toFixed(2)}%`]);
+      }
+    }
 
-    const billingPart = `<div class="log-section"><h4>计费详情</h4><dl class="kv">
-      ${logDetailField('计费模式', escapeHtml(mode))}
-      ${logDetailField('模型价格', priceYuan !== null ? `¥${fmtMoney(priceYuan)}` : '-')}
-      ${logDetailField('分组倍率', `${groupRatio.toFixed(4)}x`)}
-      ${logDetailField('总费用', `¥${fmtMoney(totalYuan)}`)}
-    </dl></div>`;
-
-    const contentPart = `<div class="log-section"><h4>内容</h4><div class="log-content">${escapeHtml(formatLogContent(row, o))}</div></div>`;
+    const billingPairs = [];
+    if (type === 'text') {
+      billingPairs.push(['计费模式', o.billing_mode === 'tiered_expr' ? '动态计费（按 Token 阶梯）' : (mode || '按 Token')]);
+      if (o.matched_tier) billingPairs.push(['命中阶梯', String(o.matched_tier)]);
+      const units = textUnitPrices(o);
+      if (units) {
+        billingPairs.push(['输入', `$${fmtUsd(units.input)}/M`]);
+        billingPairs.push(['输出', `$${fmtUsd(units.output)}/M`]);
+        billingPairs.push(['缓存读取', `$${fmtUsd(units.cache)}/M`]);
+      }
+      billingPairs.push(['分组倍率', `${groupRatio.toFixed(4)}x`]);
+      billingPairs.push(['总费用', amount]);
+    } else if (type === 'image') {
+      billingPairs.push(['计费模式', mode || '每次调用']);
+      if (Number(o.model_price) > 0) billingPairs.push(['模型价格', logUsd(Number(o.model_price))]);
+      billingPairs.push(['分组倍率', `${groupRatio.toFixed(4)}x`]);
+      billingPairs.push(['总费用', amount]);
+    } else {
+      billingPairs.push(['计费模式', mode || (o.billing_mode === 'per-second' ? '按秒计费' : '每次调用')]);
+      if (Number(o.model_price) > 0) billingPairs.push(['模型价格', logUsd(Number(o.model_price))]);
+      billingPairs.push(['专属倍率', `${groupRatio.toFixed(4)}x`]);
+      billingPairs.push(['总费用', amount]);
+    }
 
     let imagePart = '';
-    if (images.length) {
-      const nowSec = Date.now() / 1000;
-      const expired = expires > 0 && expires < nowSec;
-      imagePart = `<div class="log-section"><h4>已缓存图片 <span class="muted small">${images.length} 张 · 可用至 ${escapeHtml(expiresText)}</span></h4>
-        ${expired
+    if (type === 'image') {
+      const images = Array.isArray(o.image_cache_urls) ? o.image_cache_urls.filter(Boolean) : [];
+      const expires = Number(o.image_cache_expires_at || 0);
+      const expired = expires > 0 && expires < Date.now() / 1000;
+      const imageMeta = images.length
+        ? `<div class="muted small">${images.length} 张 · 可用至 ${escapeHtml(fmtTime(expires, true))}</div>` : '';
+      imagePart = logSection('已缓存图片', imageMeta + (images.length
+        ? (expired
           ? '<div class="log-image-expired">图片缓存已过期，无法预览</div>'
-          : `<div class="log-images">${images.map(u => `<a class="log-image-item" href="${escapeHtml(mediaUrl(u))}" target="_blank" rel="noopener noreferrer"><img src="${escapeHtml(mediaUrl(u))}" alt="生成图片" loading="lazy"></a>`).join('')}</div>`}
-      </div>`;
-    } else {
-      imagePart = `<div class="log-section"><h4>已缓存图片</h4><div class="muted small">暂无缓存图片</div></div>`;
+          : `<div class="log-images">${images.map(u => `<a class="log-image-item" href="${escapeHtml(mediaUrl(u))}" target="_blank" rel="noopener noreferrer"><img src="${escapeHtml(mediaUrl(u))}" alt="生成图片" loading="lazy"></a>`).join('')}</div>`)
+        : '<div class="muted small">暂无缓存图片</div>'));
     }
+
+    let rulesPart = '';
+    const rules = Array.isArray(o.request_rules) ? o.request_rules : [];
+    if (type === 'text' && rules.length) {
+      rulesPart = logSection('条件倍率', `<div class="log-rules">${rules.map(r => `
+        <div class="log-rule">
+          <span class="log-rule-cond">${escapeHtml(String(r.cond || ''))}</span>
+          <span class="log-rule-mult ${r.matched ? 'matched' : ''}">${Number(r.multiplier || 1)}x</span>
+        </div>`).join('')}</div>`);
+    }
+
+    const contentPart = (type === 'image' || type === 'video')
+      ? logSection('内容', `<div class="log-content">${escapeHtml(formatLogContent(row, o))}</div>`)
+      : '';
 
     $('#logDetailSub').textContent = `${state.logKey ? maskKey(state.logKey) : ''} · ${statusText}`;
     $('#logDetailBody').innerHTML = `
-      <dl class="kv log-main-fields">${fields.map(([k, v]) => logDetailField(k, v)).join('')}</dl>
+      <dl class="kv log-main-fields">${top.map(([k, v]) => logDetailField(k, v)).join('')}</dl>
       ${imagePart}
-      ${tokenPart}
-      ${billingPart}
+      ${tokenPairs.length ? logSection('Token 明细', `<dl class="kv">${tokenPairs.map(([k, v]) => logDetailField(k, v)).join('')}</dl>`) : ''}
+      ${logSection('计费详情', `<dl class="kv">${billingPairs.map(([k, v]) => logDetailField(k, v)).join('')}</dl>`)}
+      ${rulesPart}
       ${contentPart}
     `;
     $$('#logDetailBody .log-image-item img').forEach(img => {
