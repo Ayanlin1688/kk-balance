@@ -621,6 +621,15 @@ table.data-table tbody tr.ok td { color: var(--text); }
 .fail-badge { color: #b91c1c; background: #fee2e2; }
 .refund-badge { color: #b45309; background: #fef3c7; }
 
+
+.cache-line {
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
 </style>
 </head>
 <body>
@@ -1480,6 +1489,23 @@ table.data-table tbody tr.ok td { color: var(--text); }
     }
     return yuan;
   }
+  function cacheInfo(row) {
+    const prompt = Number(row.prompt_tokens || 0);
+    const cache = Number(parseOther(row).cache_tokens || 0);
+    if (prompt > 0 && cache > 0) return { cache, rate: cache / prompt * 100 };
+    return null;
+  }
+
+  function gptCacheStats(rows) {
+    const gpt = rows.filter(r => {
+      const n = String(r.model_name || '').toLowerCase();
+      return n.startsWith('gpt') && !n.includes('image');
+    });
+    const prompt = gpt.reduce((n, r) => n + Number(r.prompt_tokens || 0), 0);
+    const cache = gpt.reduce((n, r) => n + Number(parseOther(r).cache_tokens || 0), 0);
+    return { prompt, cache, rate: prompt > 0 ? cache / prompt * 100 : null };
+  }
+
   function logPriceYuan(row) {
     const kind = logKind(row);
     if (kind === 'fail' || kind === 'other') return 0;
@@ -1536,6 +1562,11 @@ table.data-table tbody tr.ok td { color: var(--text); }
       // 不足一页，或已经拉到今天 0 点之前，停止
       if (rows.length < 1000) break;
       const oldest = Math.min(...rows.map(r => Number(r.created_at || 0)));
+      // 上游日志接口目前会重复返回同一页；没有新增就停止，避免重复请求卡住
+      if (added === 0) {
+        if (oldest >= cutoff) truncated = true;
+        break;
+      }
       if (oldest < cutoff) break;
       if (oldest >= end) continue;
       if (page === 9 && added > 0) truncated = true;
@@ -1625,7 +1656,10 @@ table.data-table tbody tr.ok td { color: var(--text); }
         <td data-label="令牌" title="${escapeHtml(r.token_name || '')}">${escapeHtml(r.token_name || '-')}</td>
         <td data-label="模型" title="${escapeHtml(r.model_name || '')}">${escapeHtml(r.model_name || '-')}</td>
         <td data-label="流">${r.is_stream ? '流' : '非流'}</td>
-        <td data-label="Token" class="num">${escapeHtml(tokens)}</td>
+        <td data-label="Token" class="num">${escapeHtml(tokens)}${(() => {
+          const ci = cacheInfo(r);
+          return ci ? `<div class="cache-line">缓存 ↓ ${Number(ci.cache).toLocaleString('zh-CN')} · ${ci.rate.toFixed(2)}%</div>` : '';
+        })()}</td>
         <td data-label="费用（¥）" class="num">${generalFeeText(r)}</td>
         <td data-label="耗时" class="num">${use}</td>
         <td data-label="详情"><a href="#" class="record-detail-link" data-idx="${start + i}">查看详情</a></td>
@@ -1651,12 +1685,14 @@ table.data-table tbody tr.ok td { color: var(--text); }
     const refundTotal = refundRows.reduce((s, r) => s + officialPriceYuan(r), 0);
     const net = okTotal - refundTotal;
     const matchedCount = refundRows.filter(r => state.logMatchedRefunds.has(r)).length;
+    const gptCache = gptCacheStats(okRows);
+    const cacheText = gptCache.rate !== null ? ` · GPT 缓存率 ${gptCache.rate.toFixed(2)}%` : '';
     const warn = state.logTruncated ? ' ⚠ 今日记录超过 10000 条，合计可能不完整' : '';
     let summary = '';
     if (state.logMode === 'all') {
-      summary = `${logDayLabel()}：成功 ${okRows.length} · 失败 ${failRows.length} · 退款 ${refundRows.length} · 正常价合计 ¥${fmtMoney(net)}（按对外正常价，退款已冲抵）${warn}`;
+      summary = `${logDayLabel()}：成功 ${okRows.length} · 失败 ${failRows.length} · 退款 ${refundRows.length} · 正常价合计 ¥${fmtMoney(net)}${cacheText}（按对外正常价，退款已冲抵）${warn}`;
     } else if (state.logMode === 'ok') {
-      summary = `${logDayLabel()}成功 ${okRows.length} 条（含退款记录冲抵前，金额请看「全部」）${warn}`;
+      summary = `${logDayLabel()}成功 ${okRows.length} 条${cacheText}（含退款记录冲抵前，金额请看「全部」）${warn}`;
     } else if (state.logMode === 'fail') {
       summary = `${logDayLabel()}失败 ${failRows.length} 条（不计入合计）${warn}`;
     } else {
@@ -1762,7 +1798,10 @@ table.data-table tbody tr.ok td { color: var(--text); }
         <td data-label="时间">${fmtTime(r.created_at, true)}</td>
         <td data-label="令牌" title="${escapeHtml(r.token_name || '')}">${escapeHtml(r.token_name || '-')}</td>
         <td data-label="模型" title="${escapeHtml(r.model_name || '')}">${escapeHtml(r.model_name || '-')}${stateBadge}</td>
-        <td data-label="Token" class="num">${escapeHtml(tokens)}</td>
+        <td data-label="Token" class="num">${escapeHtml(tokens)}${(() => {
+          const ci = cacheInfo(r);
+          return ci ? `<div class="cache-line">缓存 ↓ ${Number(ci.cache).toLocaleString('zh-CN')} · ${ci.rate.toFixed(2)}%</div>` : '';
+        })()}</td>
         <td data-label="费用（¥）" class="num">${generalFeeText(r)}</td>
         <td data-label="耗时" class="num">${r.use_time !== undefined && r.use_time !== null ? `${escapeHtml(String(r.use_time))}s` : '-'}</td>
         <td data-label="详情"><a href="#" class="log-detail-link" data-idx="${i}">查看详情</a></td>
@@ -1804,9 +1843,11 @@ table.data-table tbody tr.ok td { color: var(--text); }
       ['状态', escapeHtml(statusText)],
     ];
 
+    const cache = cacheInfo(row);
     const tokenPart = `<div class="log-section"><h4>Token 明细</h4><dl class="kv">
       ${logDetailField('输入 Token', escapeHtml(String(row.prompt_tokens || 0)))}
       ${logDetailField('输出 Token', escapeHtml(String(row.completion_tokens || 0)))}
+      ${cache ? logDetailField('缓存读取', `${Number(cache.cache).toLocaleString('zh-CN')} · ${cache.rate.toFixed(2)}%`) : ''}
     </dl></div>`;
 
     const billingPart = `<div class="log-section"><h4>计费详情</h4><dl class="kv">
