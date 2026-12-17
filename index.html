@@ -1488,18 +1488,10 @@ table.data-table tbody tr.ok td { color: var(--text); }
     return { seconds: m ? Number(m[1]) : null, taskId: taskIdOf(row) };
   }
   function officialPriceYuan(row) {
+    if (isVideoModel(row.model_name || '')) return videoNormalPriceYuan(row);
     const quota = Math.abs(Number(row.quota || 0));
     const per = quotaPerUnit();
-    const yuan = quota / per * CFG.yuanPerUsd;
-    const name = row.model_name || '';
-    if (isVideoModel(name)) {
-      const table = videoTablePrice(name);
-      if (table !== null) return table;
-      let ratio = 1;
-      try { ratio = Number(JSON.parse(row.other || '{}').group_ratio || 1) || 1; } catch (e) { /* ignore */ }
-      if (ratio > 0 && ratio < 1) return yuan / ratio;
-    }
-    return yuan;
+    return quota / per * CFG.yuanPerUsd;
   }
   function cacheInfo(row) {
     const prompt = Number(row.prompt_tokens || 0);
@@ -1939,13 +1931,14 @@ table.data-table tbody tr.ok td { color: var(--text); }
       billingPairs.push(['分组倍率', `${groupRatio.toFixed(4)}x`]);
       billingPairs.push(['总费用', amount]);
     } else {
-      billingPairs.push(['计费模式', mode || (o.billing_mode === 'per-second' ? '按秒计费' : '每次调用')]);
+      billingPairs.push(['计费模式', mode || (isPerSecondRow(row, o) ? '按秒计费' : '每次调用')]);
       let modelPrice = Number(o.model_price) > 0 ? Number(o.model_price) / 10 : null;
       if (modelPrice === null) {
         const table = videoTablePrice(row.model_name);
         if (table !== null) modelPrice = table;
       }
-      billingPairs.push(['模型价格', modelPrice !== null ? `¥${fmtMoney(modelPrice)}` : '-']);
+      const perSecondVideo = isPerSecondRow(row, o);
+      billingPairs.push(['模型价格', modelPrice !== null ? `¥${fmtMoney(modelPrice)}${perSecondVideo ? '/秒' : ''}` : '-']);
       billingPairs.push(['专属倍率', '1.0000x']);
       // 视频用本站正常价，不用上游 9 折 quota 金额
       billingPairs.push(['总费用', `¥${fmtMoney(normalPriceYuan(row))}`]);
@@ -2011,7 +2004,9 @@ table.data-table tbody tr.ok td { color: var(--text); }
   // 站点 model_price 单位是 0.1 元：按条 70 => ¥7.00；按秒 1.2 => ¥0.12/秒
   function isPerSecondRow(row, o) {
     o = o || parseOther(row);
-    return o.billing_mode === 'per-second' || /按秒|per\s*second/i.test(String(row.model_name || ''));
+    if (o.billing_mode === 'per-second') return true;
+    if (/按秒|per\s*second/i.test(String(row.model_name || ''))) return true;
+    return isVideoModel(row.model_name || '') && videoTaskInfo(row).seconds !== null;
   }
 
   function inferPerSecondCount(row) {
@@ -2025,7 +2020,35 @@ table.data-table tbody tr.ok td { color: var(--text); }
     return seconds > 0 && Number.isFinite(seconds) ? Math.round(seconds) : 0;
   }
 
+  function videoNormalPriceYuan(row, secondsOverride) {
+    const o = parseOther(row);
+    const info = videoTaskInfo(row);
+    const price = Number(o.model_price);
+    const perSecond = isPerSecondRow(row, o);
+    let seconds = Number(secondsOverride ?? o.seconds ?? info.seconds ?? 0);
+    if (perSecond && !(seconds > 0)) seconds = inferPerSecondCount(row);
+    if (Number.isFinite(price) && price > 0) {
+      const base = price / 10;
+      if (!perSecond) return base;
+      if (seconds > 0) return base * seconds;
+      // 秒数识别不到时，用 quota 反推正常总价，不用单价冒充总费用
+      const quota = Math.abs(Number(row.quota || 0));
+      const ratio = Number(o.group_ratio || 1) || 1;
+      const fallback = quota / quotaPerUnit() * CFG.yuanPerUsd / (ratio > 0 ? ratio : 1);
+      return fallback > 0 ? fallback : base;
+    }
+    const table = videoTablePrice(row.model_name || '');
+    if (table !== null) {
+      if (!perSecond) return table;
+      if (seconds > 0) return table * seconds;
+    }
+    const quota = Math.abs(Number(row.quota || 0));
+    const ratio = Number(o.group_ratio || 1) || 1;
+    return quota / quotaPerUnit() * CFG.yuanPerUsd / (ratio > 0 ? ratio : 1);
+  }
+
   function normalPriceYuan(row, secondsOverride) {
+    if (isVideoModel(row.model_name || '')) return videoNormalPriceYuan(row, secondsOverride);
     const o = parseOther(row);
     const price = Number(o.model_price);
     const perSecond = isPerSecondRow(row, o);
