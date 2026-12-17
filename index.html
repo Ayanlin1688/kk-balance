@@ -642,6 +642,17 @@ table.data-table tbody tr.ok td { color: var(--text); }
 .log-rule-mult { flex: 0 0 auto; color: #64748b; font-variant-numeric: tabular-nums; }
 .log-rule-mult.matched { color: #15803d; font-weight: 600; }
 
+
+@media (max-width: 760px) {
+  #recordsTable td[data-label="Token"],
+  #generalTable td[data-label="Token"] {
+    grid-column: 1 / -1;
+  }
+  .cache-line {
+    white-space: normal;
+  }
+}
+
 </style>
 </head>
 <body>
