@@ -1940,9 +1940,15 @@ table.data-table tbody tr.ok td { color: var(--text); }
       billingPairs.push(['总费用', amount]);
     } else {
       billingPairs.push(['计费模式', mode || (o.billing_mode === 'per-second' ? '按秒计费' : '每次调用')]);
-      if (Number(o.model_price) > 0) billingPairs.push(['模型价格', logUsd(Number(o.model_price))]);
-      billingPairs.push(['专属倍率', `${groupRatio.toFixed(4)}x`]);
-      billingPairs.push(['总费用', amount]);
+      let modelPrice = Number(o.model_price) > 0 ? Number(o.model_price) / 10 : null;
+      if (modelPrice === null) {
+        const table = videoTablePrice(row.model_name);
+        if (table !== null) modelPrice = table;
+      }
+      billingPairs.push(['模型价格', modelPrice !== null ? `¥${fmtMoney(modelPrice)}` : '-']);
+      billingPairs.push(['专属倍率', '1.0000x']);
+      // 视频用本站正常价，不用上游 9 折 quota 金额
+      billingPairs.push(['总费用', `¥${fmtMoney(normalPriceYuan(row))}`]);
     }
 
     let imagePart = '';
