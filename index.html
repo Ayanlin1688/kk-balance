@@ -653,6 +653,69 @@ table.data-table tbody tr.ok td { color: var(--text); }
   }
 }
 
+
+.text-model-summary {
+  margin: 6px 0 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #f8fafc;
+}
+.text-model-title { margin-bottom: 6px; font-size: 12px; color: #475569; font-weight: 600; }
+.text-model-list { display: flex; flex-wrap: wrap; gap: 6px 14px; }
+.text-model-item {
+  display: inline-flex; align-items: baseline; gap: 6px;
+  min-width: 0; font-size: 12px; color: #334155;
+}
+.text-model-name { overflow-wrap: anywhere; }
+.text-model-fee { color: #0f766e; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+@media (max-width: 760px) {
+  #textTable { display: block; width: 100%; min-width: 0; table-layout: auto; border-collapse: separate; border-spacing: 0; }
+  #textTable thead { display: none; }
+  #textTable tbody { display: block; }
+  #textTable tbody tr {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 4px 14px;
+    margin: 0 0 8px; padding: 9px 10px;
+    border: 1px solid var(--border); border-radius: 12px; background: #fff;
+  }
+  #textTable tbody tr.selected { background: #eff6ff; border-color: #bfdbfe; }
+  #textTable td {
+    display: flex !important; align-items: flex-start; justify-content: space-between;
+    gap: 10px; width: auto !important; max-width: none; padding: 1px 0 !important;
+    border: 0 !important; white-space: normal; overflow: visible; text-align: left;
+    word-break: break-word; font-size: 12px; min-width: 0;
+  }
+  #textTable td::before {
+    content: attr(data-label); flex: 0 0 72px; color: var(--muted);
+    font-size: 11.5px; line-height: 1.5;
+  }
+  #textTable td[data-label="时间"],
+  #textTable td[data-label="模型"],
+  #textTable td[data-label="详情"],
+  #textTable td[data-label="Token"] { grid-column: 1 / -1; }
+  #textTable td[data-label="详情"] { justify-content: flex-end; }
+  #textTable a { white-space: nowrap; }
+  #textTable .cache-line { white-space: normal; }
+  #textTable.empty-row td::before { content: none; }
+}
+
+
+@media (max-width: 760px) {
+  #recordsTable td[data-label="Token"],
+  #generalTable td[data-label="Token"],
+  #textTable td[data-label="Token"] {
+    flex-wrap: wrap;
+  }
+  #recordsTable td[data-label="Token"] .cache-line,
+  #generalTable td[data-label="Token"] .cache-line,
+  #textTable td[data-label="Token"] .cache-line {
+    flex: 0 0 calc(100% - 82px);
+    margin-left: 82px;
+    white-space: normal;
+  }
+}
+
 </style>
 </head>
 <body>
@@ -743,6 +806,7 @@ table.data-table tbody tr.ok td { color: var(--text); }
         </div>
       </div>
       <div class="modal-actions">
+        <button id="btnText" class="ghost" type="button">文本日志</button>
         <button id="btnGeneral" class="ghost" type="button">图片日志</button>
         <button id="btnTasks" class="ghost" type="button">视频日志</button>
         <button id="btnRecordsRefresh" type="button">刷新</button>
@@ -772,6 +836,48 @@ table.data-table tbody tr.ok td { color: var(--text); }
       <div>
         <button id="btnPrev" type="button">上一页</button>
         <button id="btnNext" type="button">下一页</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 文本日志 -->
+<div id="textModal" class="modal hidden" role="dialog" aria-modal="true">
+  <div class="modal-panel wide">
+    <div class="modal-head">
+      <div>
+        <h3>文本日志</h3>
+        <div id="textSub" class="muted small"></div>
+        <div class="day-tabs" id="textDayTabs">
+          <button class="day-tab active" data-day="today" type="button">今日</button>
+          <button class="day-tab" data-day="yesterday" type="button">昨日</button>
+        </div>
+      </div>
+      <div class="modal-actions"><button class="ghost" data-close="text" type="button">关闭</button></div>
+    </div>
+    <div class="filters" id="textFilters">
+      <button data-mode="all" class="chip active" type="button">全部</button>
+      <button data-mode="ok" class="chip" type="button">成功</button>
+      <button data-mode="fail" class="chip" type="button">失败</button>
+      <button data-mode="refund" class="chip" type="button">退款</button>
+      <span id="textSummary" class="muted small"></span>
+    </div>
+    <div id="textModelSummary" class="text-model-summary"></div>
+    <div class="table-wrap grow">
+      <table class="data-table" id="textTable">
+        <thead><tr>
+          <th>时间</th><th>令牌</th><th>模型</th><th>流</th>
+          <th class="num">Token</th><th class="num">费用（¥）</th>
+          <th class="num">耗时</th><th>详情</th>
+        </tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <div class="pager">
+      <span id="textPage" class="muted small"></span>
+      <div>
+        <button id="textPrev" type="button">上一页</button>
+        <button id="textNext" type="button">下一页</button>
       </div>
     </div>
   </div>
@@ -1049,6 +1155,9 @@ table.data-table tbody tr.ok td { color: var(--text); }
     logPage: 0,
     logTruncated: false,
     logKey: null,
+    textRows: [],
+    textMode: 'all',
+    textPage: 0,
     tasks: [],
     taskCache: new Map(),
     lastQueryAt: 0,
@@ -1828,6 +1937,84 @@ table.data-table tbody tr.ok td { color: var(--text); }
     return `¥${fmtMoney(fee)}`;
   }
 
+  function isTextLog(row, o) {
+    o = o || parseOther(row);
+    return !isVideoTask(row, o) && !isImageLog(row, o);
+  }
+
+  function textFilteredRows() {
+    const rows = (state.textRows || []).filter(r => logKind(r) !== 'other');
+    if (state.textMode === 'all') return rows;
+    return rows.filter(r => logKind(r) === state.textMode);
+  }
+
+  function textModelSubtotals(rows) {
+    const map = new Map();
+    rows.forEach(r => {
+      const model = r.model_name || '-';
+      const fee = logPriceYuan(r);
+      map.set(model, (map.get(model) || 0) + fee);
+    });
+    return [...map.entries()].sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]));
+  }
+
+  function renderText() {
+    const rows = textFilteredRows();
+    const total = rows.length;
+    const pages = Math.max(1, Math.ceil(total / CFG.pageSize));
+    state.textPage = Math.max(0, Math.min(state.textPage || 0, pages - 1));
+    const start = state.textPage * CFG.pageSize;
+    const pageRows = rows.slice(start, start + CFG.pageSize);
+    const tbody = $('#textTable tbody');
+    tbody.innerHTML = pageRows.map((r, i) => {
+      const kind = logKind(r);
+      const cls = kind === 'fail' ? 'fail' : kind === 'refund' ? 'refund' : 'ok';
+      const badge = kind === 'fail' ? '<span class="fail-badge">失败</span>'
+        : kind === 'refund' ? '<span class="refund-badge">退款</span>' : '';
+      const tokens = (Number(r.prompt_tokens || 0) || Number(r.completion_tokens || 0))
+        ? `${r.prompt_tokens || 0} / ${r.completion_tokens || 0}` : '-';
+      const ci = cacheInfo(r);
+      return `<tr data-idx="${start + i}" class="${cls}">
+        <td data-label="时间">${fmtTime(r.created_at, true)}</td>
+        <td data-label="令牌" title="${escapeHtml(r.token_name || '')}">${escapeHtml(r.token_name || '-')}</td>
+        <td data-label="模型" title="${escapeHtml(r.model_name || '')}">${escapeHtml(r.model_name || '-')}${badge}</td>
+        <td data-label="流">${r.is_stream ? '流' : '非流'}</td>
+        <td data-label="Token" class="num">${escapeHtml(tokens)}${ci ? `<div class="cache-line">缓存 ↓ ${Number(ci.cache).toLocaleString('zh-CN')} · ${ci.rate.toFixed(2)}%</div>` : ''}</td>
+        <td data-label="费用（¥）" class="num">${generalFeeText(r)}</td>
+        <td data-label="耗时" class="num">${r.use_time !== undefined && r.use_time !== null ? `${escapeHtml(String(r.use_time))}s` : '-'}</td>
+        <td data-label="详情"><a href="#" class="text-detail-link" data-idx="${start + i}">查看详情</a></td>
+      </tr>`;
+    }).join('');
+    if (!pageRows.length) tbody.innerHTML = '<tr class="empty-row"><td colspan="8">没有文本记录</td></tr>';
+
+    const okRows = rows.filter(r => logKind(r) === 'ok');
+    const failRows = rows.filter(r => logKind(r) === 'fail');
+    const refundRows = rows.filter(r => logKind(r) === 'refund');
+    const net = rows.reduce((sum, r) => sum + logPriceYuan(r), 0);
+    const scope = logDayLabel();
+    $('#textSummary').textContent = `${scope}：成功 ${okRows.length} · 失败 ${failRows.length} · 退款 ${refundRows.length} · 文本合计 ¥${fmtMoney(net)}`;
+    $('#textSub').textContent = `${state.logKey ? maskKey(state.logKey) : ''} · 仅当前密钥 · ${state.logDay === 'yesterday' ? '昨日' : '今日'} · 文本日志 ${(state.textRows || []).length} 条`;
+
+    const subtotals = textModelSubtotals(rows);
+    $('#textModelSummary').innerHTML = subtotals.length
+      ? `<div class="text-model-title">按模型小计</div><div class="text-model-list">${subtotals.map(([model, fee]) =>
+          `<div class="text-model-item"><span class="text-model-name">${escapeHtml(model)}</span><span class="text-model-fee">¥${fmtMoney(fee)}</span></div>`).join('')}</div>`
+      : '';
+    $('#textPage').textContent = `第 ${state.textPage + 1}/${pages} 页 · 每页 ${CFG.pageSize} 条`;
+    $('#textPrev').disabled = state.textPage <= 0;
+    $('#textNext').disabled = state.textPage + 1 >= pages;
+    $$('#textDayTabs [data-day]').forEach(btn => btn.classList.toggle('active', btn.dataset.day === state.logDay));
+    $$('#textFilters .chip[data-mode]').forEach(btn => btn.classList.toggle('active', btn.dataset.mode === state.textMode));
+  }
+
+  function openText() {
+    state.textRows = (state.logAll || []).filter(r => logKind(r) !== 'other' && isTextLog(r, parseOther(r)));
+    state.textMode = 'all';
+    state.textPage = 0;
+    renderText();
+    show($('#textModal'));
+  }
+
   function renderGeneral() {
     const rows = state.generalRows || [];
     const tbody = $('#generalTable tbody');
@@ -2554,8 +2741,37 @@ table.data-table tbody tr.ok td { color: var(--text); }
       state.logDay = btn.dataset.day;
       if (state.logKey) openRecords(state.logKey);
     });
+    $('#btnText').addEventListener('click', openText);
     $('#btnTasks').addEventListener('click', openTasks);
     $('#btnGeneral').addEventListener('click', openGeneral);
+    $('#textFilters').addEventListener('click', e => {
+      const chip = e.target.closest('.chip[data-mode]');
+      if (!chip) return;
+      state.textMode = chip.dataset.mode;
+      state.textPage = 0;
+      renderText();
+    });
+    $('#textPrev').addEventListener('click', () => { state.textPage--; renderText(); });
+    $('#textNext').addEventListener('click', () => { state.textPage++; renderText(); });
+    $('#textDayTabs').addEventListener('click', e => {
+      const btn = e.target.closest('[data-day]');
+      if (!btn || btn.dataset.day === state.logDay) return;
+      state.logDay = btn.dataset.day;
+      if (!state.logKey) return;
+      openRecords(state.logKey).then(() => {
+        state.textRows = (state.logAll || []).filter(r => logKind(r) !== 'other' && isTextLog(r, parseOther(r)));
+        state.textPage = 0;
+        renderText();
+        show($('#textModal'));
+      });
+    });
+    $('#textTable').addEventListener('click', e => {
+      const a = e.target.closest('.text-detail-link');
+      if (!a) return;
+      e.preventDefault();
+      const row = textFilteredRows()[Number(a.dataset.idx)];
+      if (row) showLogDetail(row);
+    });
     $('#generalTable').addEventListener('click', e => {
       const a = e.target.closest('.log-detail-link');
       if (!a) return;
@@ -2633,7 +2849,7 @@ table.data-table tbody tr.ok td { color: var(--text); }
     $('#keys').addEventListener('input', () => {
       if ($('#rememberKeys').checked) saveKeys();
     });
-    const closeMap = { records: '#recordsModal', tasks: '#taskModal', taskDetail: '#taskDetailModal', help: '#helpModal', calc: '#calcModal', general: '#generalModal', logDetail: '#logDetailModal' };
+    const closeMap = { records: '#recordsModal', text: '#textModal', tasks: '#taskModal', taskDetail: '#taskDetailModal', help: '#helpModal', calc: '#calcModal', general: '#generalModal', logDetail: '#logDetailModal' };
     $$('[data-close]').forEach(btn => {
       const close = () => hide($(closeMap[btn.dataset.close]));
       btn.addEventListener('pointerdown', e => { e.preventDefault(); close(); });
